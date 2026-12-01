@@ -4,7 +4,7 @@
 - Preview uses software CPU frame decoding and has no GPU decode acceleration.
 - Preview coalesces pending requests and discards stale frames, but cannot interrupt an FFmpeg process already decoding a frame; preview decode errors are not yet surfaced in the UI.
 - Media inspection/thumbnail work is asynchronous with a bounded 256-path pending queue; queue overflow reports skipped paths, but there is no detailed per-item progress indicator.
-- Audio playback is not yet implemented.
+- Audio playback uses at most 16 FFplay subprocesses and the UI playhead clock; it restarts on pause/resume, seeks, and clip changes. Multiple streams are mixed by the OS, so sample-accurate A/V synchronization and physical-device behavior remain unverified; seek/clip restarts may be audible.
 - Clip-body move and edge-trim handlers and model invariants are implemented, but interactive GUI gestures have not been manually or automatically verified.
 - Export supports one video track, renders timeline gaps as black, and mixes audio clips from multiple tracks with volume/mute. Overlapping video, additional video tracks, and subtitle tracks are rejected; audio-only export is not implemented.
 - Crop, resize, rotate, fades, transitions and subtitle burn-in are not implemented.

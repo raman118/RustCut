@@ -1,3 +1,4 @@
+pub mod audio;
 pub mod export;
 pub mod file_identity;
 pub mod media;

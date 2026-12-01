@@ -1,4 +1,5 @@
 use eframe::egui;
+use rustcut::audio::AudioPlayer;
 use rustcut::export::{export_project, ExportOptions};
 use rustcut::media::MediaImporter;
 use rustcut::model::{History, MediaInfo, Project, Tick, TrackKind, TICK};
@@ -30,6 +31,7 @@ struct RustCut {
     history: History,
     importer: MediaImporter,
     decoder: PreviewDecoder,
+    audio_player: AudioPlayer,
     texture: Option<egui::TextureHandle>,
     frame: Option<PreviewFrame>,
     playhead: Tick,
@@ -56,6 +58,7 @@ impl Default for RustCut {
             history: History::default(),
             importer: MediaImporter::new(),
             decoder: PreviewDecoder::new(),
+            audio_player: AudioPlayer::default(),
             texture: None,
             frame: None,
             playhead: 0,
@@ -309,6 +312,13 @@ impl eframe::App for RustCut {
             }
         } else {
             self.last_ui_update = Instant::now();
+        }
+        if let Err(error) = self
+            .audio_player
+            .sync(&self.project, self.playhead, self.playing)
+        {
+            self.status = format!("Audio playback failed: {error:#}");
+            self.playing = false;
         }
 
         if let Some(frame) = self.decoder.try_frame() {

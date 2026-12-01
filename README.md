@@ -9,6 +9,7 @@ RustCut is a local-first desktop video editor written in Rust. It uses egui for 
 - Bounded media-import queue with visible per-file failures
 - Separate video and audio tracks
 - Timeline playhead, seek, frame stepping, zoom, snapping, clip selection, move and edge trim
+- FFplay audio playback for active clips with timeline seeking, pause/resume, volume and mute
 - Clip splitting and deletion with basic snapshot undo/redo
 - Raw-RGB preview decoding with latest-request coalescing and stale-frame rejection
 - MP4 H.264/AAC export with resolution, frame rate, CRF controls, black gaps and mixed audio tracks
@@ -16,12 +17,12 @@ RustCut is a local-first desktop video editor written in Rust. It uses egui for 
 - Versioned JSON project save/load with atomic saves
 - Dark native desktop layout with media, preview, properties and timeline panes
 
-Media inputs must be local files; network URLs are rejected. Export supports one video track with gaps and multiple mixed audio tracks; overlapping video, additional video tracks and subtitle tracks are rejected. Audio playback and effects remain unimplemented, and timeline drag gestures have not been manually verified. The current preview still starts FFmpeg per requested frame.
+Media inputs must be local files; network URLs are rejected. Export supports one video track with gaps and multiple mixed audio tracks; overlapping video, additional video tracks and subtitle tracks are rejected. FFplay process-based playback follows the UI timeline clock and restarts on seeks/clip changes; physical-device A/V synchronization is not verified. Effects remain unimplemented, and timeline drag gestures have not been manually verified. The current preview still starts FFmpeg per requested frame.
 
 ## Requirements
 
 - Rust stable
-- FFmpeg and FFprobe on `PATH`
+- FFmpeg, FFprobe and FFplay on `PATH`
 - A desktop with X11 or Wayland
 
 FFmpeg is an external runtime dependency. RustCut does not bundle or download codecs.

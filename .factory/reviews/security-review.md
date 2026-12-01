@@ -10,7 +10,7 @@ The initial independent review completed and reported the first two findings bel
 
 ## Review scope and limitations
 
-- Reviewed media path validation, FFmpeg/FFprobe subprocess arguments, project serialization/save behavior, preview worker lifecycle, export subprocess handling, and bounded queues.
+- Reviewed media path validation, FFmpeg/FFprobe/FFplay subprocess arguments, project serialization/save behavior, preview/audio worker lifecycles, export subprocess handling, and bounded queues.
 - No crafted malicious project or malformed-media runtime reproduction was performed.
 - `cargo-audit` and `cargo-deny` were unavailable; dependency vulnerability and license scans remain unperformed.
 - The source-alias identity check uses device/inode identity on Unix. On non-Unix platforms it falls back to canonical paths, so hard-link alias protection there is not verified.

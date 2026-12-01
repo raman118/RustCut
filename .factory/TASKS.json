@@ -193,10 +193,10 @@
       "owned_files": ["src/audio.rs", "src/main.rs", "Cargo.toml", "Cargo.lock"],
       "acceptance_criteria": ["Audio playback, mute/volume, seek/pause/resume synchronization", "Unavailable devices fail visibly"],
       "test_commands": ["cargo test --workspace"],
-      "status": "READY",
-      "evidence": [],
+      "status": "REVIEW",
+      "evidence": ["FFplay starts and stops from Rust with an SDL dummy audio device; source-time mapping covers timeline offsets and clip boundaries; active subprocesses are capped at 16. Playback uses volume/mute and UI playhead synchronization, but physical audio-device and GUI A/V sync are unverified."],
       "retry_count": 0,
-      "blocker": null
+      "blocker": "Physical-device playback and GUI synchronization verification remain outstanding."
     },
     {
       "id": "timeline-aware-export",
@@ -208,7 +208,7 @@
       "acceptance_criteria": ["Deterministic output for gaps/overlaps/multiple tracks", "FFprobe and decode tests verify timing and streams", "Failed exports preserve existing destinations and clean temporary files"],
       "test_commands": ["cargo test --workspace"],
       "status": "VERIFIED",
-      "evidence": ["Synthetic FFmpeg/FFprobe tests verify black gaps, timeline duration, overlap and multiple-video-track rejection, multi-track audio mixing, successful replacement of an existing output, preservation of an existing destination on encoder failure, and temporary-file cleanup; full gates pass (18 unit, 3 multimedia integration)."],
+      "evidence": ["Synthetic FFmpeg/FFprobe tests verify black gaps, timeline duration, overlap and multiple-video-track rejection, multi-track audio mixing, successful replacement of an existing output, preservation of an existing destination on encoder failure, and temporary-file cleanup; latest full gates pass (22 unit, 3 multimedia integration)."],
       "retry_count": 0,
       "blocker": null
     }

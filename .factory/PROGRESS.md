@@ -29,3 +29,9 @@
 - Exports now encode to a unique same-directory temporary file and atomically replace the destination only after FFmpeg succeeds; failure tests preserve an existing output and verify temporary cleanup.
 - Synthetic multimedia tests verify a three-second output with a black gap frame, explicit overlap/multiple-video-track rejection, and audio mixing/stream decode.
 - Full format/check/clippy/test/release gates pass: 18 unit and 3 multimedia integration tests. Effects, subtitles, and audio-only export remain unsupported.
+
+## 2026-12-01 — FFplay audio playback
+
+- Added an FFplay-backed player driven by the UI playhead. It plays active audio clips across tracks, uses clip volume/mute, restarts on seeks and clip boundaries, stops on pause/resume, and cleans up child processes on close.
+- FFplay stderr is drained with a bounded 8 KiB tail; playback failures are surfaced in the timeline status.
+- Source-time mapping, a 16-process bound, and an actual FFplay player start/pause smoke using SDL's dummy audio device pass. Full format/check/clippy/test/release gates pass: 22 unit and 3 multimedia integration tests. Physical audio hardware and GUI A/V synchronization remain unverified; playback is process-based and may be audible during seeks.

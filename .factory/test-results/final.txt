@@ -11,7 +11,7 @@ exit: 0
 
 cargo test --workspace
 exit: 0
-18 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
+22 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
 
 cargo build --release
 exit: 0
@@ -19,9 +19,9 @@ release binary: target/release/rustcut
 
 ./scripts/build_release.sh
 exit: 0
-18 library unit tests passed; 3 multimedia integration tests passed; release build passed.
+22 library unit tests passed; 3 multimedia integration tests passed; release build passed.
 
-The quality gates above were rerun after adding atomic timeline-aware export, timeline move/trim behavior, and project-save source-media alias protection.
+The quality gates above were rerun after adding FFplay audio playback, atomic timeline-aware export, timeline move/trim behavior, and project-save source-media alias protection.
 
 Synthetic RustCut export facts asserted by tests/multimedia.rs:
 video: H.264, 320x240, 30/1 fps
@@ -35,6 +35,10 @@ synthetic 160x120/24 fps clips exported at positions 0s and 2s produce a 3s file
 the 1.5s frame is black; overlapping clips and multiple video tracks are rejected
 audio clips from multiple tracks mix into a single AAC stream and decode successfully
 failed encoding preserves the prior destination and removes the temporary export
+
+Audio playback smoke:
+AudioPlayer starts and stops FFplay against a synthetic WAV using SDL_AUDIODRIVER=dummy
+This avoids audible output and does not verify physical audio-device synchronization.
 
 GUI smoke:
 timeout 4s target/release/rustcut

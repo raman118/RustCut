@@ -6,11 +6,12 @@ Date: 2026-12-01. Starting commit: `ecab679` (`Build RustCut video editor MVP`);
 
 - `src/model.rs`: version-1 Serde project, tracks/clips, microsecond `Tick`, split/delete/snap, and bounded snapshot undo/redo.
 - `src/media.rs`: extension filtering, local-only FFprobe metadata inspection, FFmpeg thumbnail generation, and a single bounded background import worker.
+- `src/audio.rs`: FFplay subprocesses play active timeline audio clips with source-time seeking, bounded stderr, and a 16-process limit.
 - `src/file_identity.rs`: existing-file identity checks used to protect imported media from export or project-save destinations.
 - `src/preview.rs`: one worker thread decodes fixed-size RGB frames by starting FFmpeg for each latest request; request/frame state is bounded and generation-tagged.
-- `src/export.rs`: builds an FFmpeg filter graph from video-track clips and runs software H.264/AAC export with progress/cancellation.
+- `src/export.rs`: builds an FFmpeg filter graph for one video track and mixed audio clips, renders black gaps, and atomically finalizes software H.264/AAC exports.
 - `src/main.rs`: egui UI, file dialogs, import, editing actions, playback clock, texture upload, and background export.
-- `tests/multimedia.rs`: one generated-media end-to-end test. Two model unit tests cover split source timing and basic project round-trip.
+- `tests/multimedia.rs`: three synthetic-media integration tests. Unit tests cover model editing, project persistence, process bounds, and queue invariants.
 
 The code uses integer microsecond ticks, but some FFmpeg timestamps convert to floating point at the subprocess boundary. Source arguments are passed separately rather than through a shell.
 
@@ -28,9 +29,9 @@ Observed gaps:
 
 - At initial audit, import/thumbnail generation ran synchronously inside the egui update path. Follow-up moves inspection/thumbnail work to one worker with a bounded 256-path pending queue; UI polling is nonblocking and reports per-file failures.
 - At initial audit, preview used unbounded standard MPSC channels and could publish stale frames. Follow-up replaced them with a single latest-request/latest-frame slot, generation filtering, and idle-worker shutdown notification. FFmpeg is still started per decoded request and decode failures are not surfaced in the UI.
-- Playback advances a UI time counter; audio playback/synchronization is absent.
-- Timeline UI supports scrubbing, selection, split, and delete, but no clip move, edge trim, ripple delete, track creation, lock, mute, or visibility operations.
-- Audio and brightness/contrast controls update clip fields, but export does not apply those per-clip values. Export flattens video-track clips and ignores timeline positions/overlaps/gaps and separate audio tracks.
+- Playback advances from a UI time counter and starts FFplay for active audio clips; physical audio-device behavior and sample-accurate synchronization remain unverified.
+- Timeline UI supports scrubbing, selection, split, delete, clip-body movement, and edge trimming. Drag gestures compile and model operations are tested, but GUI gestures remain unautomated; ripple delete, duplicate, multi-select, track creation, lock, mute, and visibility controls are absent.
+- Audio-track volume/mute affect playback and export. Video clip audio properties and brightness/contrast are not consistently applied across preview/export. Export follows one video track, renders gaps, mixes audio, and rejects overlaps/additional video tracks.
 - Autosave/recovery, recents, relinking, subtitles, text overlays, transitions, and hardware encoder selection are absent.
 
 Detailed evidence and classifications are in `FEATURE_MATRIX.md`.
@@ -51,11 +52,11 @@ Host evidence: 16 logical CPUs, 23 GiB RAM, Intel integrated graphics and NVIDIA
 
 ### E. UI completeness and usability
 
-The window contains File/Edit menus, media and properties side panels, a central preview, and a bottom timeline. Basic dark styling and empty preview text exist. The smoke check verifies startup only, not interaction. Several displayed controls are misleading: volume/mute/brightness/contrast do not affect export; playback is not audio/video synchronized; the timeline has no move/trim gestures; and there are no track controls, export hardware choices, recent-project UI, or error reporting for preview decode failures.
+The window contains File/Edit menus, media and properties side panels, a central preview, and a bottom timeline. Basic dark styling and empty preview text exist. The smoke check verifies startup only, not interaction. Audio-track volume/mute are applied; other clip effects remain unsupported. Audio uses FFplay with approximate UI-clock synchronization; move/trim gestures are wired but not GUI-tested. There are no track-management controls, hardware export choices, recent-project UI, or preview decode error reporting.
 
 ### F. Tests and fixtures
 
-Baseline suite: 2 library unit tests and 1 FFmpeg integration test. The latest suite has 15 unit tests and 2 multimedia integration tests. They cover bounded async import and preview queues, stale-frame rejection, local-only inputs, source alias protection for export and project save, atomic-save failure cleanup, bounded stderr capture, and output codec/dimensions/frame-rate/duration/decode. Existing `fixtures/` includes generated sample media and a sample project; `scripts/generate_samples.sh` overwrites named fixture files. UI interaction, preview decoding in the GUI, cancellation, multi-track timing/mixing, corrupt media, missing media, and Unicode paths remain untested.
+Baseline suite: 2 library unit tests and 1 FFmpeg integration test. The latest suite has 22 unit tests and 3 multimedia integration tests. They cover bounded async import/audio processes/preview queues, timeline move/trim semantics, export gaps and audio mixing, source alias protection, failed-export destination preservation, atomic-save cleanup, bounded stderr, and FFprobe/decode facts. Existing `fixtures/` includes generated sample media and a sample project; `scripts/generate_samples.sh` overwrites named fixture files. GUI interaction, preview decoding in the GUI, cancellation, physical audio-device sync, corrupt media, missing media, and Unicode paths remain untested.
 
 ## Delegated audits
 
@@ -63,7 +64,7 @@ Three actual audit subagents were dispatched: one security/reliability reviewer 
 
 ## Highest-priority next work
 
-1. Cancel active preview subprocesses on newer seeks or worker shutdown and surface decode errors.
-2. Correct timeline-aware export semantics or visibly constrain unsupported operations.
-3. Implement project recovery and missing-media relinking.
-4. Add tests for export cancellation/process cleanup, corrupt media, and GUI interactions.
+1. Manually or automatically verify timeline drag gestures and playback on a real audio device.
+2. Cancel active preview subprocesses on newer seeks or worker shutdown and surface decode errors.
+3. Implement project recovery and missing-media relinking; add remaining effects/subtitles only after core reliability gaps.
+4. Add tests for export cancellation/process cleanup, corrupt media, and broader GUI workflows.
