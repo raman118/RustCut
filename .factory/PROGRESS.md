@@ -79,3 +79,8 @@
 - Added validated 0/90/180/270-degree clip rotation with an inspector selector. Rotation is applied before fit-to-frame in preview and MP4 export, and preview requests refresh when rotation or color properties change.
 - Existing project files without the new field load as 0 degrees; unsupported serialized values fail visibly in preview/export. Rotation participates in duplicate, save/load, and undo snapshots.
 - Synthetic gradient assertions verify 90-degree orientation in decoded preview and exported frames; FFprobe confirms rotated exports retain configured dimensions. Full format/check/clippy/test/release gates pass: 33 unit and 4 multimedia integration tests.
+
+## 2026-12-01 — Project save shortcuts
+
+- Save now writes to the current project path after the first save/load; otherwise it prompts for an initial path. Added explicit Save As and Ctrl+S/Ctrl+Shift+S actions, retaining visible save errors.
+- Updated the feature matrix and README. Full format/check/clippy/test/release gates pass: 33 unit and 4 multimedia integration tests. GUI keyboard shortcuts remain unautomated.

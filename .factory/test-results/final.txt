@@ -1,5 +1,15 @@
 RustCut verification history — 2026-12-01
 
+Latest project-save shortcut quality gates:
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+all exited 0; 33 library unit tests and 4 multimedia integration tests passed.
+Ctrl+S reuses the project path or prompts for a first save; Ctrl+Shift+S invokes Save As. GUI shortcut interaction is not automated.
+release binary: target/release/rustcut
+
 Latest quarter-turn rotation quality gates:
 cargo fmt --all
 cargo fmt --all -- --check

@@ -309,6 +309,20 @@
       "evidence": ["Validated filters map 0/90/180/270 degrees and reject unsupported values; the inspector exposes rotation with undo, preview requests refresh when properties change, and preview/export integration checks verify a rotated synthetic gradient plus unchanged 320x240 export dimensions. Legacy project JSON defaults rotation to 0; full format/check/clippy/test/release gates pass."],
       "retry_count": 0,
       "blocker": null
+    },
+    {
+      "id": "save-project-shortcuts",
+      "description": "Make Save reuse the current project path and add explicit Save As plus keyboard shortcuts.",
+      "priority": "P1",
+      "owner": "frontend-engineer",
+      "dependencies": ["atomic-project-save"],
+      "owned_files": ["src/main.rs"],
+      "acceptance_criteria": ["Ctrl+S saves to the current project path or prompts for an initial path", "Ctrl+Shift+S and the menu expose Save As", "Save failures remain visible in UI status"],
+      "test_commands": ["cargo check --workspace --all-targets", "cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Ctrl+S saves to the current project path or opens the initial save dialog; Ctrl+Shift+S and the File menu invoke Save As. Save failures remain visible. Workspace format/check/clippy/test/release gates pass; interactive shortcut use remains unautomated."],
+      "retry_count": 0,
+      "blocker": null
     }
   ]
 }

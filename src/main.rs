@@ -204,18 +204,30 @@ impl RustCut {
     }
 
     fn save_project(&mut self) {
+        if let Some(path) = self.project.current_path.clone() {
+            self.save_project_to(path);
+        } else {
+            self.save_project_as();
+        }
+    }
+
+    fn save_project_as(&mut self) {
         let path = rfd::FileDialog::new()
             .add_filter("RustCut project", &["rustcut"])
             .set_file_name("project.rustcut")
             .save_file();
         if let Some(path) = path {
-            match self.project.save(&path) {
-                Ok(()) => {
-                    self.project.current_path = Some(path.clone());
-                    self.status = format!("Saved {}", path.display());
-                }
-                Err(error) => self.status = format!("Save failed: {error:#}"),
+            self.save_project_to(path);
+        }
+    }
+
+    fn save_project_to(&mut self, path: PathBuf) {
+        match self.project.save(&path) {
+            Ok(()) => {
+                self.project.current_path = Some(path.clone());
+                self.status = format!("Saved {}", path.display());
             }
+            Err(error) => self.status = format!("Save failed: {error:#}"),
         }
     }
 
@@ -326,6 +338,13 @@ impl eframe::App for RustCut {
             self.playhead = self.playhead.saturating_add(TICK / 30);
             self.request_preview();
         }
+        if ctx.input(|input| {
+            input.modifiers.ctrl && input.modifiers.shift && input.key_pressed(egui::Key::S)
+        }) {
+            self.save_project_as();
+        } else if ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::S)) {
+            self.save_project();
+        }
         if ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Z))
             && self.history.undo(&mut self.project)
         {
@@ -392,8 +411,11 @@ impl eframe::App for RustCut {
                     if ui.button("Open project").clicked() {
                         self.load_project();
                     }
-                    if ui.button("Save project").clicked() {
+                    if ui.button("Save project (Ctrl+S)").clicked() {
                         self.save_project();
+                    }
+                    if ui.button("Save project as (Ctrl+Shift+S)").clicked() {
+                        self.save_project_as();
                     }
                     if ui.button("Export").clicked() {
                         self.export_open = true;
