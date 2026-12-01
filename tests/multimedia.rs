@@ -1,7 +1,8 @@
 use rustcut::export::{export_project, ExportOptions};
 use rustcut::media::{inspect, MediaImporter};
 use rustcut::model::{Clip, Project, Track, TrackKind};
-use rustcut::preview::PreviewDecoder;
+use rustcut::preview::{PreviewDecoder, PreviewFrame};
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -17,6 +18,52 @@ fn ffmpeg(args: &[&str]) {
     assert!(status.success());
 }
 
+fn decode_preview(
+    decoder: &PreviewDecoder,
+    path: &Path,
+    time_us: i64,
+    brightness: f32,
+    contrast: f32,
+) -> PreviewFrame {
+    decoder.request(path, time_us, brightness, contrast);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(frame) = decoder.try_frame() {
+            return frame;
+        }
+        if let Some(error) = decoder.try_error() {
+            panic!("preview decode failed: {error}");
+        }
+        assert!(Instant::now() < deadline, "preview decode did not finish");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn average_pixel_value(pixels: &[u8]) -> f64 {
+    pixels.iter().map(|pixel| u64::from(*pixel)).sum::<u64>() as f64 / pixels.len() as f64
+}
+
+fn pixel_standard_deviation(pixels: &[u8]) -> f64 {
+    let mean = average_pixel_value(pixels);
+    (pixels
+        .iter()
+        .map(|pixel| (f64::from(*pixel) - mean).powi(2))
+        .sum::<f64>()
+        / pixels.len() as f64)
+        .sqrt()
+}
+
+fn first_rgb_frame(path: &Path) -> Vec<u8> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    output.stdout
+}
+
 #[test]
 fn inspect_export_and_project_round_trip() {
     let directory = tempfile::tempdir().unwrap();
@@ -26,7 +73,7 @@ fn inspect_export_and_project_round_trip() {
         "-f",
         "lavfi",
         "-i",
-        "testsrc2=size=320x240:rate=30:duration=2",
+        "nullsrc=size=320x240:rate=30:duration=2,geq=lum='X/W*255':cb=128:cr=128",
         "-f",
         "lavfi",
         "-i",
@@ -48,24 +95,22 @@ fn inspect_export_and_project_round_trip() {
     assert!(media.has_audio);
 
     let preview = PreviewDecoder::new();
-    preview.request(&input, 500_000);
-    let preview_deadline = Instant::now() + Duration::from_secs(5);
-    let frame = loop {
-        if let Some(frame) = preview.try_frame() {
-            break frame;
-        }
-        if let Some(error) = preview.try_error() {
-            panic!("preview decode failed: {error}");
-        }
-        assert!(
-            Instant::now() < preview_deadline,
-            "preview decode did not finish"
-        );
-        thread::sleep(Duration::from_millis(5));
-    };
+    let frame = decode_preview(&preview, &input, 500_000, 0.0, 1.0);
     assert_eq!((frame.width, frame.height), (640, 360));
     assert_eq!(frame.pixels.len(), 640 * 360 * 3);
     assert!(frame.pixels.iter().any(|pixel| *pixel != 0));
+    let brighter = decode_preview(&preview, &input, 500_000, 0.25, 1.0);
+    assert!(
+        average_pixel_value(&brighter.pixels) > average_pixel_value(&frame.pixels) + 30.0,
+        "brightness adjustment did not materially brighten the preview"
+    );
+    let higher_contrast = decode_preview(&preview, &input, 500_000, 0.0, 1.5);
+    let default_deviation = pixel_standard_deviation(&frame.pixels);
+    let adjusted_deviation = pixel_standard_deviation(&higher_contrast.pixels);
+    assert!(
+        adjusted_deviation > default_deviation * 1.1,
+        "contrast adjustment did not increase preview contrast: {default_deviation} -> {adjusted_deviation}"
+    );
 
     let mut importer = MediaImporter::new();
     assert_eq!(importer.enqueue([input.clone()]), (1, 0));
@@ -87,6 +132,7 @@ fn inspect_export_and_project_round_trip() {
     let clip_id = project.tracks[0].clips[0].id;
     let clip = project.clip_mut(clip_id).unwrap();
     clip.duration = 1_000_000;
+    clip.brightness = 0.25;
     let audio_clip_id = project.tracks[1].clips[0].id;
     project.clip_mut(audio_clip_id).unwrap().duration = 1_000_000;
     let second_audio_id = project.next_clip_id;
@@ -171,6 +217,35 @@ fn inspect_export_and_project_round_trip() {
         |_| {},
     )
     .unwrap();
+    let source_frame = first_rgb_frame(&input);
+    let exported_frame = first_rgb_frame(&output);
+    assert!(
+        average_pixel_value(&exported_frame) > average_pixel_value(&source_frame) + 30.0,
+        "brightness adjustment did not materially brighten the exported frame"
+    );
+    let mut contrast_project = loaded.clone();
+    let contrast_clip = contrast_project.clip_mut(clip_id).unwrap();
+    contrast_clip.brightness = 0.0;
+    contrast_clip.contrast = 1.5;
+    let contrast_output = directory.path().join("contrast-export.mp4");
+    export_project(
+        &contrast_project,
+        &contrast_output,
+        &ExportOptions {
+            width: 320,
+            height: 240,
+            fps: 30,
+            crf: 22,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap();
+    let contrast_frame = first_rgb_frame(&contrast_output);
+    assert!(
+        pixel_standard_deviation(&contrast_frame) > pixel_standard_deviation(&source_frame) * 1.1,
+        "contrast adjustment did not increase export contrast"
+    );
     let status = Command::new("ffprobe")
         .args([
             "-v",

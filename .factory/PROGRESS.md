@@ -42,3 +42,9 @@
 - FFmpeg stderr is drained into a bounded tail, and invalid-media, startup, process, and frame-read failures are surfaced through the UI status.
 - Unit tests cover stale error rejection, cancellation invalidation, invalid-input reporting, and process termination/reaping; a synthetic MP4 integration test verifies a real preview frame. Full format/check/clippy/test/release gates pass: 26 unit and 3 multimedia integration tests.
 - Cancellation behavior is implemented for active children, but an instrumented slow-decode cancellation test and interactive GUI preview verification remain outstanding.
+
+## 2026-12-01 — Brightness and contrast
+
+- The existing clip inspector controls now use the same validated FFmpeg `eq` adjustment in preview and export; default values skip the filter, while invalid serialized values report errors.
+- A deterministic synthetic grayscale ramp verifies brightness changes both decoded preview and exported pixels, and contrast increases preview contrast.
+- Full format/check/clippy/test/release gates pass: 28 unit and 3 multimedia integration tests. Synthetic grayscale-ramp assertions verify brightness and contrast changes in both preview and exported pixels.

@@ -1,6 +1,6 @@
 RustCut verification history — 2026-12-01
 
-Latest preview-cancellation quality gates:
+Latest color-adjustment quality gates:
 cargo fmt --all -- --check
 exit: 0
 
@@ -12,11 +12,15 @@ exit: 0
 
 cargo test --workspace
 exit: 0
-26 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
+28 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
 
 cargo build --release
 exit: 0
 release binary: target/release/rustcut
+
+Color-adjustment evidence:
+synthetic grayscale ramp verifies brightness and contrast affect preview and export pixels
+identity adjustments skip FFmpeg filter; invalid ranges are rejected
 
 Preview-specific evidence:
 synthetic MP4 produces a 640x360 decoded preview frame

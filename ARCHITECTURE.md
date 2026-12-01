@@ -22,4 +22,4 @@ FFmpeg builds a filter graph from the primary video track, orders clips by timel
 
 ## Boundaries
 
-The MVP deliberately uses FFmpeg subprocesses rather than native codec bindings. Audio volume and mute are applied during export; brightness and contrast are not. Audio playback, multiple video-track compositing, overlapping video transitions, crop, rotate, and subtitle burn-in are not implemented.
+The MVP deliberately uses FFmpeg subprocesses rather than native codec bindings. Audio volume/mute and the shared brightness/contrast filter are applied during export; brightness/contrast are also applied in preview. Audio playback uses FFplay subprocesses. Multiple video-track compositing, overlapping video transitions, crop, rotate, and subtitle burn-in are not implemented.

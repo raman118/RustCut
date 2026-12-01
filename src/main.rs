@@ -174,7 +174,12 @@ impl RustCut {
                     path != &clip.media_path || source_tick.abs_diff(*tick) > 33_000
                 });
             if should_request {
-                self.decoder.request(&clip.media_path, source_tick);
+                self.decoder.request(
+                    &clip.media_path,
+                    source_tick,
+                    clip.brightness,
+                    clip.contrast,
+                );
                 self.last_decode_request = Some((clip.media_path, source_tick));
             }
         } else if self.last_decode_request.take().is_some() {

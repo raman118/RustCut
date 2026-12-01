@@ -1,3 +1,4 @@
+use crate::effects::color_adjustment_filter;
 use crate::media::{ffmpeg_bin, validate_local_media};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -18,6 +19,8 @@ pub struct PreviewFrame {
 struct DecodeRequest {
     path: String,
     time_us: i64,
+    brightness: f32,
+    contrast: f32,
     generation: u64,
 }
 
@@ -32,7 +35,7 @@ struct PreviewState {
 }
 
 impl PreviewState {
-    fn submit(&self, path: String, time_us: i64) -> u64 {
+    fn submit(&self, path: String, time_us: i64, brightness: f32, contrast: f32) -> u64 {
         let generation = self
             .generation
             .fetch_add(1, Ordering::AcqRel)
@@ -44,6 +47,8 @@ impl PreviewState {
             *request = Some(DecodeRequest {
                 path,
                 time_us,
+                brightness,
+                contrast,
                 generation,
             });
             self.request_ready.notify_one();
@@ -138,9 +143,13 @@ impl PreviewDecoder {
         Self { state }
     }
 
-    pub fn request(&self, path: &Path, time_us: i64) {
-        self.state
-            .submit(path.to_string_lossy().into_owned(), time_us);
+    pub fn request(&self, path: &Path, time_us: i64, brightness: f32, contrast: f32) {
+        self.state.submit(
+            path.to_string_lossy().into_owned(),
+            time_us,
+            brightness,
+            contrast,
+        );
     }
 
     pub fn try_frame(&self) -> Option<PreviewFrame> {
@@ -174,10 +183,25 @@ fn decode_request(state: &PreviewState, request: DecodeRequest) {
     let width = 640u32;
     let height = 360u32;
     let timestamp = request.time_us as f64 / 1_000_000.0;
-    let filter = format!(
+    let mut filter = format!(
         "scale={width}:{height}:force_original_aspect_ratio=decrease,\
-         pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgb24"
+         pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
     );
+    let adjustment = match color_adjustment_filter(request.brightness, request.contrast) {
+        Ok(adjustment) => adjustment,
+        Err(error) => {
+            state.publish_error(
+                request.generation,
+                format!("Cannot preview {}: {error:#}", media_path.display()),
+            );
+            return;
+        }
+    };
+    if let Some(adjustment) = adjustment {
+        filter.push(',');
+        filter.push_str(&adjustment);
+    }
+    filter.push_str(",format=rgb24");
     let ffmpeg = match ffmpeg_bin() {
         Ok(bin) => bin,
         Err(error) => {
@@ -375,8 +399,8 @@ mod tests {
     #[test]
     fn pending_preview_requests_coalesce_to_the_latest_seek() {
         let state = PreviewState::default();
-        state.submit("first.mp4".into(), 1);
-        let latest_generation = state.submit("second.mp4".into(), 2);
+        state.submit("first.mp4".into(), 1, 0.0, 1.0);
+        let latest_generation = state.submit("second.mp4".into(), 2, 0.0, 1.0);
 
         let request = state.next_request().unwrap();
         assert_eq!(request.path, "second.mp4");
@@ -387,8 +411,8 @@ mod tests {
     #[test]
     fn stale_frames_are_not_published_or_returned() {
         let state = PreviewState::default();
-        let stale_generation = state.submit("first.mp4".into(), 1);
-        state.submit("second.mp4".into(), 2);
+        let stale_generation = state.submit("first.mp4".into(), 1, 0.0, 1.0);
+        state.submit("second.mp4".into(), 2, 0.0, 1.0);
         state.publish(PreviewFrame {
             width: 1,
             height: 1,
@@ -402,9 +426,9 @@ mod tests {
     #[test]
     fn stale_errors_are_discarded_after_a_new_request() {
         let state = PreviewState::default();
-        let stale_generation = state.submit("first.mp4".into(), 1);
+        let stale_generation = state.submit("first.mp4".into(), 1, 0.0, 1.0);
         state.publish_error(stale_generation, "old decode failed".into());
-        state.submit("second.mp4".into(), 2);
+        state.submit("second.mp4".into(), 2, 0.0, 1.0);
 
         assert!(state.take_error().is_none());
     }
@@ -412,7 +436,7 @@ mod tests {
     #[test]
     fn cancel_invalidates_pending_frames_and_errors() {
         let state = PreviewState::default();
-        let generation = state.submit("first.mp4".into(), 1);
+        let generation = state.submit("first.mp4".into(), 1, 0.0, 1.0);
         state.publish(PreviewFrame {
             width: 1,
             height: 1,
@@ -457,7 +481,7 @@ mod tests {
             "rustcut-missing-preview-{}.mp4",
             std::process::id()
         ));
-        decoder.request(&path, 0);
+        decoder.request(&path, 0, 0.0, 1.0);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {

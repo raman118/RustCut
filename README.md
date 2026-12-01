@@ -17,7 +17,7 @@ RustCut is a local-first desktop video editor written in Rust. It uses egui for 
 - Versioned JSON project save/load with atomic saves
 - Dark native desktop layout with media, preview, properties and timeline panes
 
-Media inputs must be local files; network URLs are rejected. Export supports one video track with gaps and multiple mixed audio tracks; overlapping video, additional video tracks and subtitle tracks are rejected. FFplay process-based playback follows the UI timeline clock and restarts on seeks/clip changes; physical-device A/V synchronization is not verified. Effects remain unimplemented, and timeline drag gestures have not been manually verified. The current preview still starts FFmpeg per requested frame.
+Media inputs must be local files; network URLs are rejected. Export supports one video track with gaps and multiple mixed audio tracks; overlapping video, additional video tracks and subtitle tracks are rejected. FFplay process-based playback follows the UI timeline clock and restarts on seeks/clip changes; physical-device A/V synchronization is not verified. Clip brightness and contrast apply in preview and export; crop, rotation, text, transitions and subtitles remain unsupported. Timeline drag gestures have not been manually verified. The current preview still starts FFmpeg per requested frame.
 
 ## Requirements
 

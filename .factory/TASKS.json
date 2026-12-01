@@ -225,6 +225,20 @@
       "evidence": ["Synthetic FFmpeg/FFprobe tests verify black gaps, timeline duration, overlap and multiple-video-track rejection, multi-track audio mixing, successful replacement of an existing output, preservation of an existing destination on encoder failure, and temporary-file cleanup; latest full gates pass (22 unit, 3 multimedia integration)."],
       "retry_count": 0,
       "blocker": null
+    },
+    {
+      "id": "video-color-adjustments",
+      "description": "Apply the existing brightness and contrast controls consistently in preview and export, with invalid project values reported.",
+      "priority": "P1",
+      "owner": "effects-engineer",
+      "dependencies": ["preview-cancellation", "timeline-aware-export"],
+      "owned_files": ["src/effects.rs", "src/preview.rs", "src/export.rs", "src/main.rs", "tests/multimedia.rs"],
+      "acceptance_criteria": ["Preview and export use the same validated FFmpeg adjustment definition", "Invalid values fail visibly", "Synthetic media verifies brightness in preview/export and contrast in preview"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Shared validated eq filter applies clip brightness/contrast in FFmpeg preview and export; identity values skip the filter; synthetic grayscale ramp tests verify brightness and contrast in both paths; all workspace gates pass."],
+      "retry_count": 0,
+      "blocker": null
     }
   ]
 }

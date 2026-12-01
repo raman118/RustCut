@@ -1,3 +1,4 @@
+use crate::effects::color_adjustment_filter;
 use crate::media::ffmpeg_bin;
 use crate::model::{Clip, Project, TrackKind};
 use anyhow::{Context, Result};
@@ -159,6 +160,7 @@ pub fn export_project(
         if clip.timeline_start < timeline_end {
             anyhow::bail!("overlapping video clips are not supported by export");
         }
+        color_adjustment_filter(clip.brightness, clip.contrast)?;
         timeline_end = end;
     }
 
@@ -228,10 +230,16 @@ pub fn export_project(
             options.width, options.height, options.width, options.height
         );
         let label = format!("v{index}");
-        graph_parts.push(format!(
-            "[{index}:v]trim=start={start:.6}:duration={duration:.6},setpts=PTS-STARTPTS,{scale},fps={},format=yuv420p[{label}]",
+        let mut filters = format!(
+            "trim=start={start:.6}:duration={duration:.6},setpts=PTS-STARTPTS,{scale},fps={}",
             options.fps
-        ));
+        );
+        if let Some(adjustment) = color_adjustment_filter(clip.brightness, clip.contrast)? {
+            filters.push(',');
+            filters.push_str(&adjustment);
+        }
+        filters.push_str(",format=yuv420p");
+        graph_parts.push(format!("[{index}:v]{filters}[{label}]"));
         video_labels.push(label);
         cursor = clip.timeline_start + clip.duration;
     }
