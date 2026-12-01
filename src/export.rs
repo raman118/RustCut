@@ -19,6 +19,45 @@ pub enum ExportFormat {
     Wav,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HardwareEncoder {
+    Nvenc,
+}
+
+pub fn detect_hardware_encoders() -> Vec<HardwareEncoder> {
+    let Ok(output) = Command::new(ffmpeg_bin().unwrap_or_else(|_| "ffmpeg".into()))
+        .args(["-hide_banner", "-encoders"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() || !String::from_utf8_lossy(&output.stdout).contains("h264_nvenc") {
+        return Vec::new();
+    }
+
+    let test = Command::new(ffmpeg_bin().unwrap_or_else(|_| "ffmpeg".into()))
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=320x240:duration=0.1:rate=10",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "h264_nvenc",
+            "-f",
+            "null",
+            "-",
+        ])
+        .status();
+    match test {
+        Ok(status) if status.success() => vec![HardwareEncoder::Nvenc],
+        _ => Vec::new(),
+    }
+}
+
 struct TemporaryOutput {
     path: PathBuf,
 }
@@ -98,6 +137,17 @@ pub fn export_project(
     cancelled: Arc<AtomicBool>,
     progress: impl Fn(f32) + Send + 'static,
 ) -> Result<()> {
+    export_project_with_encoder(project, output, options, None, cancelled, progress)
+}
+
+pub fn export_project_with_encoder(
+    project: &Project,
+    output: &std::path::Path,
+    options: &ExportOptions,
+    encoder: Option<HardwareEncoder>,
+    cancelled: Arc<AtomicBool>,
+    progress: impl Fn(f32) + Send + 'static,
+) -> Result<()> {
     let video_tracks: Vec<_> = project
         .tracks
         .iter()
@@ -105,13 +155,6 @@ pub fn export_project(
         .collect();
     if video_tracks.len() > 1 {
         anyhow::bail!("export currently supports one video track");
-    }
-    if project
-        .tracks
-        .iter()
-        .any(|track| track.kind == TrackKind::Subtitle && !track.clips.is_empty())
-    {
-        anyhow::bail!("subtitle-track export is not supported");
     }
     let mut video_clips: Vec<&Clip> = video_tracks
         .into_iter()
@@ -131,6 +174,12 @@ pub fn export_project(
         .iter()
         .copied()
         .filter(|clip| !clip.muted)
+        .collect();
+    let subtitle_clips: Vec<&Clip> = project
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackKind::Subtitle)
+        .flat_map(|track| track.clips.iter())
         .collect();
     let all_clips: Vec<&Clip> = video_clips
         .iter()
@@ -196,6 +245,19 @@ pub fn export_project(
         }
         if media.duration_us > 0 && source_end > media.duration_us {
             anyhow::bail!("audio clip exceeds source media duration");
+        }
+        timeline_end = timeline_end.max(end);
+    }
+    for clip in &subtitle_clips {
+        let Some(end) = clip.timeline_start.checked_add(clip.duration) else {
+            anyhow::bail!("subtitle clip timeline range overflows");
+        };
+        if clip.timeline_start < 0
+            || clip.source_in != 0
+            || clip.duration <= 0
+            || clip.name.trim().is_empty()
+        {
+            anyhow::bail!("subtitle clip has an invalid range or text");
         }
         timeline_end = timeline_end.max(end);
     }
@@ -275,6 +337,17 @@ pub fn export_project(
         "{video_inputs}concat=n={}:v=1:a=0[vout]",
         video_labels.len()
     ));
+    let mut video_output_label = "vout".to_string();
+    for (index, clip) in subtitle_clips.iter().enumerate() {
+        let start = clip.timeline_start as f64 / 1_000_000.0;
+        let end = clip.timeline_end() as f64 / 1_000_000.0;
+        let text = escape_drawtext(&clip.name);
+        let next_label = format!("vtext{index}");
+        graph_parts.push(format!(
+            "[{video_output_label}]drawtext=text='{text}':x=(w-text_w)/2:y=h-text_h-40:fontsize=24:fontcolor=white:enable='gte(t\\,{start:.6})*lt(t\\,{end:.6})'[{next_label}]"
+        ));
+        video_output_label = next_label;
+    }
 
     append_audio_mix(
         &mut graph_parts,
@@ -285,12 +358,20 @@ pub fn export_project(
 
     let filter = graph_parts.join(";");
     command.args(["-filter_complex", &filter]);
-    command.args(["-map", "[vout]"]);
+    command.args(["-map", &format!("[{video_output_label}]")]);
     if !active_audio_clips.is_empty() {
         command.args(["-map", "[aout]"]);
     }
-    command.args(["-c:v", "libx264", "-preset", "medium", "-crf"]);
-    command.arg(options.crf.to_string());
+    match encoder {
+        Some(HardwareEncoder::Nvenc) => {
+            command.args(["-c:v", "h264_nvenc", "-preset", "p4", "-cq"]);
+            command.arg(options.crf.to_string());
+        }
+        None => {
+            command.args(["-c:v", "libx264", "-preset", "medium", "-crf"]);
+            command.arg(options.crf.to_string());
+        }
+    }
     if !active_audio_clips.is_empty() {
         command.args(["-c:a", "aac", "-b:a", "192k"]);
     }
@@ -471,6 +552,13 @@ fn run_ffmpeg_export(
     Ok(())
 }
 
+fn escape_drawtext(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+        .replace('%', "\\%")
+}
+
 fn ensure_output_is_not_source(clips: &[&Clip], output: &Path) -> Result<()> {
     for clip in clips {
         crate::media::validate_local_media(&clip.media_path)?;
@@ -503,6 +591,22 @@ fn read_stderr_tail(mut reader: impl Read) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitle_text_escapes_drawtext_filter_characters() {
+        assert_eq!(escape_drawtext("A:B\\C'D%"), "A\\:B\\\\C\\'D\\%");
+    }
+
+    #[test]
+    fn hardware_detection_returns_only_verified_encoder_support() {
+        let encoders = detect_hardware_encoders();
+        assert!(
+            encoders
+                .iter()
+                .all(|encoder| *encoder == HardwareEncoder::Nvenc),
+            "detector exposed an unsupported encoder"
+        );
+    }
 
     #[test]
     fn stderr_capture_keeps_a_bounded_tail() {

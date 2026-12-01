@@ -27,3 +27,9 @@
 - Surface assumptions and tradeoffs, define measurable acceptance criteria, and verify behavior with tests.
 - Prefer the smallest implementation that solves the task; avoid speculative abstractions.
 - Make surgical changes and preserve existing code, comments, and user modifications.
+
+## Persistent engineering factory
+- Read `.brain/INDEX.md` before a task, then load only the relevant skill.
+- Read `.brain/TASKS.json` and `.brain/NEXT_SESSION.md` to select the next ready task.
+- Implement with executable acceptance criteria, run the applicable proof, and update task evidence.
+- Preserve `.factory` evidence and keep `.brain` as the concise current state.

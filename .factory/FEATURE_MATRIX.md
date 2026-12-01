@@ -37,6 +37,7 @@ Classification is based on tests or observed behavior, not UI labels or function
 | Crop, resize, opacity, fades, transitions, text, subtitles | MISSING | Not implemented as consistent preview/export effects. Root `LIMITATIONS.md` documents this. |
 | Project versioning | IMPLEMENTED_UNVERIFIED | Version 1 is serialized and unsupported versions are rejected; no migration. |
 | Atomic project save | VERIFIED | `Project::save` writes and syncs a unique same-directory temporary file before rename; tests cover successful replacement, failed destination cleanup, and refusing a source-media hard-link alias. |
+| Project save and Save As shortcuts | IMPLEMENTED_UNVERIFIED | Save reuses the loaded/saved project path, Save As selects a new path, and Ctrl+S/Ctrl+Shift+S are wired; interactive GUI behavior is not automated. |
 | Autosave, recovery, recent projects, missing-media relink | MISSING | No implementation found. |
 | Local-only FFmpeg media inputs | VERIFIED | `media::validate_local_media` rejects URLs and non-files; FFprobe/FFmpeg inputs use `-protocol_whitelist file`. Unit and integration tests reject remote paths while valid synthetic local media still imports/exports. |
 | Source-media preservation | VERIFIED | Export and project save reject source clip aliases; Unix identity checks cover symlinks/hard links. Export encodes to a same-directory temporary file, replacing the destination only after success; integration tests verify source bytes and preserve an existing destination on encoder failure. |

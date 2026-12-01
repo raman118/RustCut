@@ -16,9 +16,13 @@ RustCut is a local-first desktop video editor written in Rust. It uses egui for 
 - WAV audio-only export with timeline offsets, mixing, volume and mute
 - Export cancellation, progress reporting, bounded FFmpeg diagnostics, source-path protection, and atomic output finalization
 - Versioned JSON project save/load with atomic saves
+- Save and Save As actions with Ctrl+S and Ctrl+Shift+S shortcuts
 - Dark native desktop layout with media, preview, properties and timeline panes
+- Editable subtitle/text clips burn into MP4 exports
+- 10-second atomic project recovery snapshots with startup recovery prompt
+- Verified NVENC detection with software H.264 fallback
 
-Media inputs must be local files; network URLs are rejected. MP4 export supports one video track with gaps and multiple mixed audio tracks; overlapping video, additional video tracks and subtitle tracks are rejected. Audio-only export produces 48 kHz, 16-bit PCM WAV. FFplay process-based playback follows the UI timeline clock and restarts on seeks/clip changes; physical-device A/V synchronization is not verified. Clip brightness, contrast, and 90-degree rotation increments apply in preview and export; crop, text, transitions and subtitles remain unsupported. Timeline drag gestures have not been manually verified. The current preview still starts FFmpeg per requested frame.
+Media inputs must be local files; network URLs are rejected. MP4 export supports one video track with gaps and multiple mixed audio tracks; overlapping video and additional video tracks are rejected. Subtitle/text tracks burn text into MP4 output. Audio-only export produces 48 kHz, 16-bit PCM WAV. FFplay process-based playback follows the UI timeline clock and restarts on seeks/clip changes; physical-device A/V synchronization is not verified. Clip brightness, contrast, and 90-degree rotation increments apply in preview and export. Crop, transitions and SRT import/export remain unsupported. Timeline drag gestures and physical-audio A/V synchronization have not been GUI-verified. The current preview still starts FFmpeg per requested frame.
 
 ## Requirements
 
