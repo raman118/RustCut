@@ -1,6 +1,9 @@
 use eframe::egui;
 use rustcut::audio::AudioPlayer;
-use rustcut::export::{export_audio_project, export_project, ExportFormat, ExportOptions};
+use rustcut::export::{
+    detect_hardware_encoders, export_audio_project, export_project_with_encoder, ExportFormat,
+    ExportOptions, HardwareEncoder,
+};
 use rustcut::media::MediaImporter;
 use rustcut::model::{History, MediaInfo, Project, Tick, TrackKind, TICK};
 use rustcut::preview::{PreviewDecoder, PreviewFrame};
@@ -51,10 +54,18 @@ struct RustCut {
     export_progress_rx: Option<mpsc::Receiver<f32>>,
     export_busy: bool,
     pending_property_history: Option<(Project, bool)>,
+    recovery_path: Option<PathBuf>,
+    recovery_prompt: bool,
+    last_autosave: Instant,
+    dirty: bool,
+    hardware_encoders: Vec<HardwareEncoder>,
+    use_hardware_encoder: bool,
 }
 
 impl Default for RustCut {
     fn default() -> Self {
+        let recovery_path = rustcut::model::Project::recovery_path().ok();
+        let recovery_prompt = recovery_path.as_ref().is_some_and(|path| path.is_file());
         Self {
             project: Project::default(),
             history: History::default(),
@@ -80,6 +91,12 @@ impl Default for RustCut {
             export_progress_rx: None,
             export_busy: false,
             pending_property_history: None,
+            recovery_path,
+            recovery_prompt,
+            last_autosave: Instant::now(),
+            dirty: false,
+            hardware_encoders: detect_hardware_encoders(),
+            use_hardware_encoder: false,
         }
     }
 }
@@ -88,7 +105,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("RustCut")
-            .with_inner_size(egui::vec2(1280.0, 800.0))
+            .with_inner_size(egui::vec2(1280.0, 720.0))
             .with_min_inner_size(egui::vec2(960.0, 600.0)),
         ..Default::default()
     };
@@ -102,6 +119,24 @@ fn main() -> eframe::Result<()> {
 impl RustCut {
     fn push_history(&mut self) {
         self.history.push(&self.project);
+        self.dirty = true;
+    }
+
+    fn poll_autosave(&mut self) {
+        if self.last_autosave.elapsed() < std::time::Duration::from_secs(10) {
+            return;
+        }
+        self.last_autosave = Instant::now();
+        if !self.dirty {
+            return;
+        }
+        let Some(path) = self.recovery_path.clone() else {
+            return;
+        };
+        match self.project.save_recovery(&path) {
+            Ok(()) => self.dirty = false,
+            Err(error) => self.status = format!("Autosave failed: {error:#}"),
+        }
     }
 
     fn import_paths(&mut self, paths: Vec<PathBuf>) {
@@ -225,6 +260,16 @@ impl RustCut {
         match self.project.save(&path) {
             Ok(()) => {
                 self.project.current_path = Some(path.clone());
+                self.dirty = false;
+                if let Some(recovery) = &self.recovery_path {
+                    if let Err(error) = Project::clear_recovery(recovery) {
+                        self.status = format!(
+                            "Saved {} but could not clear recovery: {error:#}",
+                            path.display()
+                        );
+                        return;
+                    }
+                }
                 self.status = format!("Saved {}", path.display());
             }
             Err(error) => self.status = format!("Save failed: {error:#}"),
@@ -243,10 +288,55 @@ impl RustCut {
                     self.history = History::default();
                     self.playhead = 0;
                     self.selected_clip = None;
+                    self.dirty = false;
+                    self.recovery_prompt = false;
                     self.status = format!("Loaded {}", path.display());
                 }
                 Err(error) => self.status = format!("Load failed: {error:#}"),
             }
+        }
+    }
+
+    fn relink_missing_media(&mut self) {
+        let missing = self
+            .project
+            .media
+            .iter()
+            .map(|media| media.path.clone())
+            .chain(
+                self.project
+                    .tracks
+                    .iter()
+                    .flat_map(|track| track.clips.iter().map(|clip| clip.media_path.clone())),
+            )
+            .filter(|path| !path.exists())
+            .fold(Vec::new(), |mut paths, path| {
+                if !paths.iter().any(|existing| existing == &path) {
+                    paths.push(path);
+                }
+                paths
+            });
+        let Some(old_path) = missing.first() else {
+            self.status = "No missing media paths".into();
+            return;
+        };
+        let Some(new_path) = rfd::FileDialog::new()
+            .set_file_name(
+                old_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .as_ref(),
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        self.push_history();
+        if self.project.relink_media(old_path, &new_path) {
+            self.status = format!("Relinked {} to {}", old_path.display(), new_path.display());
+        } else {
+            self.status = "Relink did not change the project".into();
         }
     }
 
@@ -265,6 +355,13 @@ impl RustCut {
         let project = self.project.clone();
         let options = self.export_options.clone();
         let format = self.export_format;
+        let encoder = if self.use_hardware_encoder
+            && self.hardware_encoders.contains(&HardwareEncoder::Nvenc)
+        {
+            Some(HardwareEncoder::Nvenc)
+        } else {
+            None
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         self.export_cancelled = cancelled.clone();
         let (tx, rx) = mpsc::channel();
@@ -278,7 +375,9 @@ impl RustCut {
                 let _ = progress_tx.send(progress);
             };
             let result = match format {
-                ExportFormat::Mp4 => export_project(&project, &path, &options, cancelled, progress),
+                ExportFormat::Mp4 => export_project_with_encoder(
+                    &project, &path, &options, encoder, cancelled, progress,
+                ),
                 ExportFormat::Wav => export_audio_project(&project, &path, cancelled, progress),
             };
             let _ = tx.send(result.map_err(|error| format!("{error:#}")));
@@ -314,6 +413,7 @@ impl RustCut {
 impl eframe::App for RustCut {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        let text_input_has_focus = ctx.wants_keyboard_input();
         let dropped: Vec<PathBuf> = ctx.input(|input| {
             input
                 .raw
@@ -326,33 +426,42 @@ impl eframe::App for RustCut {
             self.import_paths(dropped);
         }
         self.poll_import();
+        self.poll_autosave();
 
-        if ctx.input(|input| input.key_pressed(egui::Key::Space)) {
+        if !text_input_has_focus && ctx.input(|input| input.key_pressed(egui::Key::Space)) {
             self.playing = !self.playing;
         }
-        if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
+        if !text_input_has_focus && ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
             self.playhead = self.playhead.saturating_sub(TICK / 30);
             self.request_preview();
         }
-        if ctx.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
+        if !text_input_has_focus && ctx.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
             self.playhead = self.playhead.saturating_add(TICK / 30);
             self.request_preview();
         }
-        if ctx.input(|input| {
-            input.modifiers.ctrl && input.modifiers.shift && input.key_pressed(egui::Key::S)
-        }) {
+        if !text_input_has_focus
+            && ctx.input(|input| {
+                input.modifiers.ctrl && input.modifiers.shift && input.key_pressed(egui::Key::S)
+            })
+        {
             self.save_project_as();
-        } else if ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::S)) {
+        } else if !text_input_has_focus
+            && ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::S))
+        {
             self.save_project();
         }
-        if ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Z))
+        if !text_input_has_focus
+            && ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Z))
             && self.history.undo(&mut self.project)
         {
+            self.dirty = true;
             self.status = "Undid edit".into();
         }
-        if ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Y))
+        if !text_input_has_focus
+            && ctx.input(|input| input.modifiers.ctrl && input.key_pressed(egui::Key::Y))
             && self.history.redo(&mut self.project)
         {
+            self.dirty = true;
             self.status = "Redid edit".into();
         }
 
@@ -397,6 +506,7 @@ impl eframe::App for RustCut {
 
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
+                ui.strong("RustCut");
                 ui.menu_button("File", |ui| {
                     if ui.button("New project").clicked() {
                         self.push_history();
@@ -411,6 +521,9 @@ impl eframe::App for RustCut {
                     if ui.button("Open project").clicked() {
                         self.load_project();
                     }
+                    if ui.button("Relink missing media").clicked() {
+                        self.relink_missing_media();
+                    }
                     if ui.button("Save project (Ctrl+S)").clicked() {
                         self.save_project();
                     }
@@ -422,6 +535,13 @@ impl eframe::App for RustCut {
                     }
                 });
                 ui.menu_button("Edit", |ui| {
+                    if ui.button("Add text at playhead").clicked() {
+                        self.push_history();
+                        if let Some(id) = self.project.add_text_clip("Text".into(), self.playhead) {
+                            self.selected_clip = Some(id);
+                            self.status = "Added text clip".into();
+                        }
+                    }
                     if ui.button("Undo (Ctrl+Z)").clicked() {
                         let _ = self.history.undo(&mut self.project);
                     }
@@ -440,6 +560,23 @@ impl eframe::App for RustCut {
                             self.project.delete_clip(id);
                             self.selected_clip = None;
                         }
+                    }
+                });
+                let project_name = ui.add_sized(
+                    [160.0, ui.spacing().interact_size.y],
+                    egui::TextEdit::singleline(&mut self.project.name)
+                        .desired_width(160.0)
+                        .hint_text("Project Name"),
+                );
+                if project_name.changed() {
+                    self.dirty = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let export_button = egui::Button::new("EXPORT")
+                        .fill(egui::Color32::from_rgb(249, 115, 22))
+                        .min_size(egui::vec2(96.0, 30.0));
+                    if ui.add(export_button).clicked() {
+                        self.export_open = true;
                     }
                 });
             });
@@ -498,9 +635,22 @@ impl eframe::App for RustCut {
                     let mut property_before = None;
                     let mut property_changed = false;
                     let mut property_drag_started = false;
+                    let subtitle_selected = self.project.tracks.iter().any(|track| {
+                        track.kind == TrackKind::Subtitle
+                            && track.clips.iter().any(|clip| clip.id == id)
+                    });
                     if let Some(clip) = self.project.clip_mut(id) {
                         property_before = Some(clip.clone());
                         ui.label(format!("Clip: {}", clip.name));
+                        let text_changed = if subtitle_selected {
+                            ui.horizontal(|ui| {
+                                ui.label("Text");
+                                ui.text_edit_singleline(&mut clip.name).changed()
+                            })
+                            .inner
+                        } else {
+                            false
+                        };
                         let volume =
                             ui.add(egui::Slider::new(&mut clip.volume, 0.0..=2.0).text("Volume"));
                         let mute = ui.checkbox(&mut clip.muted, "Mute");
@@ -528,6 +678,7 @@ impl eframe::App for RustCut {
                             brightness.changed(),
                             contrast.changed(),
                             rotation_changed,
+                            text_changed,
                         ]
                         .into_iter()
                         .any(|changed| changed);
@@ -543,6 +694,7 @@ impl eframe::App for RustCut {
                                 let before = self.project.clone();
                                 if self.project.split_clip(id, self.playhead) {
                                     self.history.push(&before);
+                                    self.dirty = true;
                                     self.status = "Split clip".into();
                                 }
                             }
@@ -550,6 +702,7 @@ impl eframe::App for RustCut {
                                 let before = self.project.clone();
                                 if self.project.delete_clip(id) {
                                     self.history.push(&before);
+                                    self.dirty = true;
                                     self.selected_clip = None;
                                     self.status = "Deleted clip".into();
                                 }
@@ -560,6 +713,7 @@ impl eframe::App for RustCut {
                                 let before = self.project.clone();
                                 if let Some(duplicate_id) = self.project.duplicate_clip(id) {
                                     self.history.push(&before);
+                                    self.dirty = true;
                                     self.selected_clip = Some(duplicate_id);
                                     self.status = "Duplicated clip after source".into();
                                 }
@@ -568,6 +722,7 @@ impl eframe::App for RustCut {
                                 let before = self.project.clone();
                                 if self.project.ripple_delete_clip(id) {
                                     self.history.push(&before);
+                                    self.dirty = true;
                                     self.status = "Ripple deleted clip on its track".into();
                                     self.selected_clip = None;
                                 }
@@ -591,6 +746,7 @@ impl eframe::App for RustCut {
                                     *clip = before_clip;
                                 }
                                 self.history.push(&before_project);
+                                self.dirty = true;
                             }
                         }
                     }
@@ -642,16 +798,40 @@ impl eframe::App for RustCut {
             .resizable(true)
             .min_height(220.0)
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "Timeline  {}  |  {}",
-                    self.status,
-                    self.project
-                        .tracks
-                        .iter()
-                        .map(|t| t.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" / ")
-                ));
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "Timeline  {}  |  {}",
+                        self.status,
+                        self.project
+                            .tracks
+                            .iter()
+                            .map(|t| t.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    ));
+                    if ui.button("+ Video").clicked() {
+                        self.push_history();
+                        self.project.add_track(TrackKind::Video);
+                        self.status = "Added video track".into();
+                    }
+                    if ui.button("+ Audio").clicked() {
+                        self.push_history();
+                        self.project.add_track(TrackKind::Audio);
+                        self.status = "Added audio track".into();
+                    }
+                    if ui.button("+ Captions").clicked() {
+                        self.push_history();
+                        self.project.add_track(TrackKind::Subtitle);
+                        self.status = "Added subtitle track".into();
+                    }
+                    if self.project.tracks.len() > 1 && ui.button("- Last track").clicked() {
+                        self.push_history();
+                        let index = self.project.tracks.len() - 1;
+                        if self.project.delete_track(index) {
+                            self.status = "Deleted last track".into();
+                        }
+                    }
+                });
                 let available = ui.available_size_before_wrap();
                 let (rect, response) = ui.allocate_exact_size(
                     egui::vec2(available.x, available.y - 28.0),
@@ -773,6 +953,7 @@ impl eframe::App for RustCut {
                 if let Some(drag) = started_drag {
                     self.selected_clip = Some(drag.clip_id);
                     self.history.push(&self.project);
+                    self.dirty = true;
                     self.timeline_drag = Some(drag);
                 }
                 if let (Some(drag), Some(pointer)) = (self.timeline_drag, dragged_pointer) {
@@ -807,6 +988,7 @@ impl eframe::App for RustCut {
                     if let Some((before_project, changed)) = self.pending_property_history.take() {
                         if changed {
                             self.history.push(&before_project);
+                            self.dirty = true;
                         }
                     }
                 }
@@ -819,6 +1001,45 @@ impl eframe::App for RustCut {
                     egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(240, 90, 90)),
                 );
             });
+
+        if self.recovery_prompt {
+            egui::Window::new("Recover Project")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label("A RustCut recovery snapshot is available.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Recover").clicked() {
+                            if let Some(path) = &self.recovery_path {
+                                match Project::load(path) {
+                                    Ok(mut project) => {
+                                        project.current_path = None;
+                                        self.project = project;
+                                        self.history = History::default();
+                                        self.playhead = 0;
+                                        self.selected_clip = None;
+                                        self.dirty = false;
+                                        self.status = "Recovered project from autosave".into();
+                                    }
+                                    Err(error) => {
+                                        self.status =
+                                            format!("Recovery snapshot is invalid: {error:#}");
+                                    }
+                                }
+                            }
+                            self.recovery_prompt = false;
+                        }
+                        if ui.button("Discard").clicked() {
+                            if let Some(path) = &self.recovery_path {
+                                if let Err(error) = Project::clear_recovery(path) {
+                                    self.status = format!("Could not discard recovery: {error:#}");
+                                }
+                            }
+                            self.recovery_prompt = false;
+                        }
+                    });
+                });
+        }
 
         if self.export_open {
             egui::Window::new("Export")
@@ -844,6 +1065,14 @@ impl eframe::App for RustCut {
                         });
                     if self.export_format == ExportFormat::Mp4 {
                         ui.label("Video output");
+                        if self.hardware_encoders.contains(&HardwareEncoder::Nvenc) {
+                            ui.checkbox(
+                                &mut self.use_hardware_encoder,
+                                "Hardware acceleration (verified H.264 NVENC)",
+                            );
+                        } else {
+                            ui.label("Hardware acceleration unavailable; software H.264 fallback");
+                        }
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::DragValue::new(&mut self.export_options.width)

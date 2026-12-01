@@ -1,0 +1,25 @@
+# Maintainer: RustCut contributors
+
+pkgname=rustcut
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Local-first Rust video editor"
+arch=('x86_64')
+url="https://github.com/raman118/RustCut"
+license=('MIT')
+depends=('ffmpeg')
+makedepends=('rust' 'cargo')
+source=("rustcut::git+https://github.com/raman118/RustCut.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/rustcut"
+  cargo build --release
+}
+
+package() {
+  cd "$srcdir/rustcut"
+  install -Dm755 target/release/rustcut "$pkgdir/usr/bin/rustcut"
+  install -Dm644 rustcut.desktop "$pkgdir/usr/share/applications/rustcut.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

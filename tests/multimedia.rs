@@ -1,4 +1,7 @@
-use rustcut::export::{export_audio_project, export_project, ExportOptions};
+use rustcut::export::{
+    detect_hardware_encoders, export_audio_project, export_project, export_project_with_encoder,
+    ExportOptions, HardwareEncoder,
+};
 use rustcut::media::{inspect, MediaImporter};
 use rustcut::model::{Clip, Project, Track, TrackKind};
 use rustcut::preview::{PreviewDecoder, PreviewFrame};
@@ -93,6 +96,17 @@ fn line_mean_variation(
 fn first_rgb_frame(path: &Path) -> Vec<u8> {
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    output.stdout
+}
+
+fn rgb_frame_at(path: &Path, start: &str) -> Vec<u8> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", start, "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
         .output()
@@ -299,8 +313,8 @@ fn inspect_export_and_project_round_trip() {
     .unwrap();
     assert!(audio_rms(&output, "0.2") > 100.0);
     assert!(audio_rms(&output, "0.7") > 100.0);
-    let source_frame = first_rgb_frame(&input);
-    let exported_frame = first_rgb_frame(&output);
+    let source_frame = rgb_frame_at(&input, "0.5");
+    let exported_frame = rgb_frame_at(&output, "0.5");
     assert!(
         average_pixel_value(&exported_frame) > average_pixel_value(&source_frame) + 30.0,
         "brightness adjustment did not materially brighten the exported frame"
@@ -425,6 +439,245 @@ fn inspect_export_and_project_round_trip() {
         .unwrap();
     assert!(decode.success());
     assert_eq!(std::fs::read(&input).unwrap(), source_before_export);
+}
+
+#[test]
+fn subtitle_text_is_burned_into_export() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("subtitle-source.mp4");
+    let input_arg = input.to_string_lossy().into_owned();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:size=320x240:rate=30:duration=2",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        &input_arg,
+    ]);
+
+    let media = inspect(&input).unwrap();
+    let mut project = Project::default();
+    project.media.push(media.clone());
+    project.add_media_clip(&media);
+    let clip = project.clip_mut(project.tracks[0].clips[0].id).unwrap();
+    clip.duration = 2_000_000;
+    project
+        .add_text_clip("RustCut Subtitle".into(), 250_000)
+        .unwrap();
+
+    let output = directory.path().join("subtitle-export.mp4");
+    export_project(
+        &project,
+        &output,
+        &ExportOptions {
+            width: 320,
+            height: 240,
+            fps: 30,
+            crf: 18,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap();
+
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:stream=codec_type,codec_name,width,height",
+            "-of",
+            "json",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let video = json["streams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stream| stream["codec_type"] == "video")
+        .unwrap();
+    assert_eq!(video["codec_name"], "h264");
+    assert_eq!(video["width"], 320);
+    assert_eq!(video["height"], 240);
+    let source_frame = rgb_frame_at(&input, "0.5");
+    let exported_frame = rgb_frame_at(&output, "0.5");
+    let bright_caption_pixels = |frame: &[u8]| {
+        frame
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(index, pixel)| {
+                let y = index / 320;
+                let mean = pixel.iter().map(|value| f64::from(*value)).sum::<f64>() / 3.0;
+                ((170..=220).contains(&y) && mean > 100.0).then_some(())
+            })
+            .count()
+    };
+    let source_caption = bright_caption_pixels(&source_frame);
+    let exported_caption = bright_caption_pixels(&exported_frame);
+    assert!(
+        exported_caption > source_caption + 20,
+        "caption did not brighten the lower frame: {source_caption} -> {exported_caption}"
+    );
+}
+
+#[test]
+fn verified_nvenc_export_is_used_when_available() {
+    let encoders = detect_hardware_encoders();
+    let Some(encoder) = encoders
+        .iter()
+        .find(|encoder| **encoder == HardwareEncoder::Nvenc)
+        .copied()
+    else {
+        return;
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("hardware-source.mp4");
+    let input_arg = input.to_string_lossy().into_owned();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=320x240:rate=30:duration=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        &input_arg,
+    ]);
+
+    let media = inspect(&input).unwrap();
+    let mut project = Project::default();
+    project.media.push(media.clone());
+    project.add_media_clip(&media);
+    let clip = project.clip_mut(project.tracks[0].clips[0].id).unwrap();
+    clip.duration = 1_000_000;
+    let output = directory.path().join("hardware-export.mp4");
+    export_project_with_encoder(
+        &project,
+        &output,
+        &ExportOptions {
+            width: 320,
+            height: 240,
+            fps: 30,
+            crf: 18,
+        },
+        Some(encoder),
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap();
+
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&probe.stdout).trim(),
+        "h264,320,240"
+    );
+}
+
+#[test]
+fn export_cancellation_stops_encoder_and_preserves_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("cancel-source.mp4");
+    let input_arg = input.to_string_lossy().into_owned();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=320x240:rate=30:duration=5",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=5",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-shortest",
+        &input_arg,
+    ]);
+
+    let media = inspect(&input).unwrap();
+    let mut project = Project::default();
+    project.media.push(media.clone());
+    project.add_media_clip(&media);
+    let clip = project.clip_mut(project.tracks[0].clips[0].id).unwrap();
+    clip.duration = 5_000_000;
+
+    let source_before = std::fs::read(&input).unwrap();
+    let output = directory.path().join("cancelled-export.mp4");
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel_flag = cancelled.clone();
+    let worker = thread::spawn({
+        let project = project.clone();
+        let output = output.clone();
+        move || {
+            export_project(
+                &project,
+                &output,
+                &ExportOptions {
+                    width: 320,
+                    height: 240,
+                    fps: 30,
+                    crf: 18,
+                },
+                cancel_flag,
+                |_| {},
+            )
+        }
+    });
+    thread::sleep(Duration::from_millis(150));
+    cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut joined = None;
+    while Instant::now() < deadline {
+        if worker.is_finished() {
+            joined = Some(worker.join().unwrap());
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let result = joined.expect("cancelled export worker did not stop");
+    assert!(result.is_err());
+    assert!(result.unwrap_err().to_string().contains("cancelled"));
+    assert!(!output.exists(), "cancelled export must not finalize");
+    assert_eq!(std::fs::read(&input).unwrap(), source_before);
+    assert!(
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".rustcut-export-")),
+        "cancelled export left a temporary output"
+    );
 }
 
 #[test]

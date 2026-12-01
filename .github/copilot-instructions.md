@@ -9,3 +9,9 @@
 - Run the focused tests for each change, then the repository verification commands in `AGENTS.md` when relevant.
 
 Upstream engineering-skill provenance: `multica-ai/andrej-karpathy-skills`, commit `2c606141936f1eeef17fa3043a72095b4765b9c2`; the skill declares MIT license.
+
+## Engineering brain router
+
+Before implementation, read `.brain/INDEX.md` and `.brain/TASKS.json`, load the primary skill named by the ready task, read only supporting `.brain` files required by that skill, and define executable acceptance criteria.
+
+After implementation, run the applicable proof, update `.brain/PROGRESS.md`, `.brain/FEATURE_MATRIX.md` and task status/evidence, then select the next ready task.

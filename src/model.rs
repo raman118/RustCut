@@ -122,6 +122,115 @@ impl Default for Project {
 }
 
 impl Project {
+    pub fn recovery_path() -> Result<PathBuf> {
+        let data_home = if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
+            PathBuf::from(path)
+        } else if let Some(home) = std::env::var_os("HOME") {
+            PathBuf::from(home).join(".local/share")
+        } else {
+            anyhow::bail!("could not locate a user data directory");
+        };
+        Ok(data_home.join("rustcut").join("recovery.rustcut"))
+    }
+
+    pub fn save_recovery(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("could not create recovery directory {}", parent.display())
+            })?;
+        }
+        self.save(path)
+    }
+
+    pub fn clear_recovery(path: &Path) -> Result<()> {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("could not clear {}", path.display())),
+        }
+    }
+
+    pub fn add_track(&mut self, kind: TrackKind) -> usize {
+        let number = self
+            .tracks
+            .iter()
+            .filter(|track| track.kind == kind)
+            .count()
+            + 1;
+        let name = match kind {
+            TrackKind::Video => format!("Video {number}"),
+            TrackKind::Audio => format!("Audio {number}"),
+            TrackKind::Subtitle => format!("Captions {number}"),
+        };
+        let index = self.tracks.len();
+        self.tracks.push(Track {
+            kind,
+            name,
+            clips: vec![],
+        });
+        index
+    }
+
+    pub fn delete_track(&mut self, index: usize) -> bool {
+        if index >= self.tracks.len() || self.tracks.len() == 1 {
+            return false;
+        }
+        self.tracks.remove(index);
+        true
+    }
+
+    pub fn add_text_clip(&mut self, text: String, timeline_start: Tick) -> Option<u64> {
+        if text.trim().is_empty() || timeline_start < 0 {
+            return None;
+        }
+        let track_index = self
+            .tracks
+            .iter()
+            .position(|track| track.kind == TrackKind::Subtitle)
+            .unwrap_or_else(|| self.add_track(TrackKind::Subtitle));
+        let duration = 3 * TICK;
+        let id = self.next_clip_id;
+        self.next_clip_id = self.next_clip_id.checked_add(1)?;
+        let clip = Clip {
+            id,
+            media_path: PathBuf::new(),
+            track: track_index,
+            timeline_start,
+            source_in: 0,
+            duration,
+            name: text,
+            volume: 1.0,
+            muted: false,
+            brightness: 0.0,
+            contrast: 1.0,
+            rotation_degrees: 0,
+        };
+        self.tracks[track_index].clips.push(clip);
+        Some(id)
+    }
+
+    pub fn relink_media(&mut self, old_path: &Path, new_path: &Path) -> bool {
+        if old_path == new_path {
+            return false;
+        }
+        let mut changed = false;
+        for media in &mut self.media {
+            if media.path == old_path {
+                media.path = new_path.to_path_buf();
+                changed = true;
+            }
+        }
+        for track in &mut self.tracks {
+            for clip in &mut track.clips {
+                if clip.media_path == old_path {
+                    clip.media_path = new_path.to_path_buf();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     pub fn duration(&self) -> Tick {
         self.tracks
             .iter()
@@ -726,6 +835,50 @@ mod tests {
     }
 
     #[test]
+    fn add_and_delete_tracks_preserves_existing_tracks() {
+        let mut project = Project::default();
+        let video_index = project.add_track(TrackKind::Video);
+        assert_eq!(project.tracks[video_index].kind, TrackKind::Video);
+        assert_eq!(project.tracks[video_index].name, "Video 2");
+
+        let audio_index = project.add_track(TrackKind::Audio);
+        assert_eq!(project.tracks[audio_index].kind, TrackKind::Audio);
+        assert_eq!(project.tracks[audio_index].name, "Audio 2");
+        assert!(project.delete_track(audio_index));
+        assert_eq!(project.tracks.len(), 3);
+    }
+
+    #[test]
+    fn relink_updates_project_media_and_clip_paths() {
+        let mut project = project_with_video_clip();
+        let old_path = project.media[0].path.clone();
+        let new_path = PathBuf::from("/relinked/test.mp4");
+
+        assert!(project.relink_media(&old_path, &new_path));
+        assert_eq!(project.media[0].path, new_path);
+        assert_eq!(project.tracks[0].clips[0].media_path, new_path);
+        assert!(!project.relink_media(&old_path, &new_path));
+    }
+
+    #[test]
+    fn add_text_clip_uses_subtitle_track_and_persists_text() {
+        let mut project = Project::default();
+        let id = project
+            .add_text_clip("Hello RustCut".into(), 2 * TICK)
+            .unwrap();
+        let track = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Subtitle)
+            .unwrap();
+        assert_eq!(track.clips.len(), 1);
+        assert_eq!(track.clips[0].id, id);
+        assert_eq!(track.clips[0].name, "Hello RustCut");
+        assert_eq!(track.clips[0].timeline_start, 2 * TICK);
+        assert_eq!(track.clips[0].duration, 3 * TICK);
+    }
+
+    #[test]
     fn project_round_trip() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("project.rustcut");
@@ -735,6 +888,20 @@ mod tests {
         let loaded = Project::load(&path).unwrap();
         assert_eq!(loaded.version, 1);
         assert_eq!(loaded.tracks.len(), 2);
+    }
+
+    #[test]
+    fn recovery_save_load_and_clear_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let recovery = directory.path().join("rustcut").join("recovery.rustcut");
+        let project = project_with_video_clip();
+
+        project.save_recovery(&recovery).unwrap();
+        let loaded = Project::load(&recovery).unwrap();
+        assert_eq!(loaded.tracks[0].clips.len(), 1);
+        Project::clear_recovery(&recovery).unwrap();
+        assert!(!recovery.exists());
+        Project::clear_recovery(&recovery).unwrap();
     }
 
     #[test]

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RustCut
+Comment=Local-first video editor
+Exec=/usr/bin/rustcut
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+StartupNotify=true
