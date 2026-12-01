@@ -1,33 +1,56 @@
 use eframe::egui;
-use rustcut::export::{export_project, ExportOptions};
-use rustcut::media;
-use rustcut::model::{History, Project, Tick, TrackKind, TICK};
+use rustcut::audio::AudioPlayer;
+use rustcut::export::{export_audio_project, export_project, ExportFormat, ExportOptions};
+use rustcut::media::MediaImporter;
+use rustcut::model::{History, MediaInfo, Project, Tick, TrackKind, TICK};
 use rustcut::preview::{PreviewDecoder, PreviewFrame};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
+#[derive(Clone, Copy)]
+enum TimelineDragMode {
+    Move,
+    TrimLeft,
+    TrimRight,
+}
+
+#[derive(Clone, Copy)]
+struct TimelineDrag {
+    clip_id: u64,
+    mode: TimelineDragMode,
+    pointer_start_x: f32,
+    pixels_per_tick: f64,
+    timeline_start: Tick,
+    duration: Tick,
+}
+
 struct RustCut {
     project: Project,
     history: History,
+    importer: MediaImporter,
     decoder: PreviewDecoder,
+    audio_player: AudioPlayer,
     texture: Option<egui::TextureHandle>,
     frame: Option<PreviewFrame>,
     playhead: Tick,
     playing: bool,
     last_ui_update: Instant,
-    last_decode_request: Tick,
+    last_decode_request: Option<(std::path::PathBuf, Tick, i16, u32, u32)>,
     selected_clip: Option<u64>,
+    timeline_drag: Option<TimelineDrag>,
     zoom: f64,
     status: String,
     export_open: bool,
     export_options: ExportOptions,
+    export_format: ExportFormat,
     export_progress: f32,
     export_cancelled: Arc<AtomicBool>,
     export_result_rx: Option<mpsc::Receiver<Result<(), String>>>,
     export_progress_rx: Option<mpsc::Receiver<f32>>,
     export_busy: bool,
+    pending_property_history: Option<(Project, bool)>,
 }
 
 impl Default for RustCut {
@@ -35,23 +58,28 @@ impl Default for RustCut {
         Self {
             project: Project::default(),
             history: History::default(),
+            importer: MediaImporter::new(),
             decoder: PreviewDecoder::new(),
+            audio_player: AudioPlayer::default(),
             texture: None,
             frame: None,
             playhead: 0,
             playing: false,
             last_ui_update: Instant::now(),
-            last_decode_request: Tick::MAX,
+            last_decode_request: None,
             selected_clip: None,
+            timeline_drag: None,
             zoom: 1.0,
             status: "Ready".into(),
             export_open: false,
             export_options: ExportOptions::default(),
+            export_format: ExportFormat::Mp4,
             export_progress: 0.0,
             export_cancelled: Arc::new(AtomicBool::new(false)),
             export_result_rx: None,
             export_progress_rx: None,
             export_busy: false,
+            pending_property_history: None,
         }
     }
 }
@@ -77,36 +105,55 @@ impl RustCut {
     }
 
     fn import_paths(&mut self, paths: Vec<PathBuf>) {
-        for path in paths {
-            match media::inspect(&path) {
-                Ok(info) => {
-                    self.project.width = if info.width > 0 {
-                        info.width
-                    } else {
-                        self.project.width
-                    };
-                    self.project.height = if info.height > 0 {
-                        info.height
-                    } else {
-                        self.project.height
-                    };
-                    if let Some(fps) = info.frame_rate {
-                        self.project.frame_rate = fps;
-                    }
-                    self.push_history();
-                    if !self
-                        .project
-                        .media
-                        .iter()
-                        .any(|media| media.path == info.path)
-                    {
-                        self.project.media.push(info.clone());
-                    }
-                    self.project.add_media_clip(&info);
-                    self.status = format!("Imported {}", info.name);
+        let (queued, skipped) = self.importer.enqueue(paths);
+        self.status = if skipped > 0 {
+            format!(
+                "Queued {queued} media file(s); skipped {skipped} because the import queue is full"
+            )
+        } else if queued > 0 {
+            format!("Importing {queued} media file(s)...")
+        } else {
+            "No media files queued".into()
+        };
+    }
+
+    fn apply_import(&mut self, info: MediaInfo) {
+        self.project.width = if info.width > 0 {
+            info.width
+        } else {
+            self.project.width
+        };
+        self.project.height = if info.height > 0 {
+            info.height
+        } else {
+            self.project.height
+        };
+        if let Some(fps) = info.frame_rate {
+            self.project.frame_rate = fps;
+        }
+        self.push_history();
+        if !self
+            .project
+            .media
+            .iter()
+            .any(|media| media.path == info.path)
+        {
+            self.project.media.push(info.clone());
+        }
+        self.project.add_media_clip(&info);
+        self.status = format!("Imported {}", info.name);
+    }
+
+    fn poll_import(&mut self) {
+        match self.importer.poll() {
+            Ok(Some(result)) => match result.result {
+                Ok(info) => self.apply_import(info),
+                Err(error) => {
+                    self.status = format!("Import failed for {}: {error:#}", result.path.display())
                 }
-                Err(error) => self.status = format!("Import failed: {error:#}"),
-            }
+            },
+            Ok(None) => {}
+            Err(error) => self.status = format!("Media importer failed: {error:#}"),
         }
     }
 
@@ -124,10 +171,35 @@ impl RustCut {
         if let Some(clip) = self.clip_at_playhead().cloned() {
             let relative = (self.playhead - clip.timeline_start).clamp(0, clip.duration);
             let source_tick = clip.source_in + relative;
-            if (source_tick - self.last_decode_request).abs() > 33_000 {
-                self.decoder.request(&clip.media_path, source_tick);
-                self.last_decode_request = source_tick;
+            let should_request = self.last_decode_request.as_ref().is_none_or(
+                |(path, tick, rotation, brightness, contrast)| {
+                    path != &clip.media_path
+                        || source_tick.abs_diff(*tick) > 33_000
+                        || *rotation != clip.rotation_degrees
+                        || *brightness != clip.brightness.to_bits()
+                        || *contrast != clip.contrast.to_bits()
+                },
+            );
+            if should_request {
+                self.decoder.request_with_rotation(
+                    &clip.media_path,
+                    source_tick,
+                    clip.brightness,
+                    clip.contrast,
+                    clip.rotation_degrees,
+                );
+                self.last_decode_request = Some((
+                    clip.media_path,
+                    source_tick,
+                    clip.rotation_degrees,
+                    clip.brightness.to_bits(),
+                    clip.contrast.to_bits(),
+                ));
             }
+        } else if self.last_decode_request.take().is_some() {
+            self.decoder.cancel();
+            self.texture = None;
+            self.frame = None;
         }
     }
 
@@ -167,16 +239,20 @@ impl RustCut {
     }
 
     fn start_export(&mut self) {
-        let path = rfd::FileDialog::new()
-            .add_filter("MP4 video", &["mp4"])
-            .set_file_name("rustcut-export.mp4")
-            .save_file();
-        if path.is_none() {
+        let dialog = match self.export_format {
+            ExportFormat::Mp4 => rfd::FileDialog::new()
+                .add_filter("MP4 video", &["mp4"])
+                .set_file_name("rustcut-export.mp4"),
+            ExportFormat::Wav => rfd::FileDialog::new()
+                .add_filter("WAV audio", &["wav"])
+                .set_file_name("rustcut-audio.wav"),
+        };
+        let Some(path) = dialog.save_file() else {
             return;
-        }
-        let path = path.expect("checked above");
+        };
         let project = self.project.clone();
         let options = self.export_options.clone();
+        let format = self.export_format;
         let cancelled = Arc::new(AtomicBool::new(false));
         self.export_cancelled = cancelled.clone();
         let (tx, rx) = mpsc::channel();
@@ -186,9 +262,13 @@ impl RustCut {
         self.export_busy = true;
         self.export_progress = 0.0;
         std::thread::spawn(move || {
-            let result = export_project(&project, &path, &options, cancelled, move |progress| {
+            let progress = move |progress| {
                 let _ = progress_tx.send(progress);
-            });
+            };
+            let result = match format {
+                ExportFormat::Mp4 => export_project(&project, &path, &options, cancelled, progress),
+                ExportFormat::Wav => export_audio_project(&project, &path, cancelled, progress),
+            };
             let _ = tx.send(result.map_err(|error| format!("{error:#}")));
         });
     }
@@ -233,6 +313,7 @@ impl eframe::App for RustCut {
         if !dropped.is_empty() {
             self.import_paths(dropped);
         }
+        self.poll_import();
 
         if ctx.input(|input| input.key_pressed(egui::Key::Space)) {
             self.playing = !self.playing;
@@ -269,6 +350,13 @@ impl eframe::App for RustCut {
         } else {
             self.last_ui_update = Instant::now();
         }
+        if let Err(error) = self
+            .audio_player
+            .sync(&self.project, self.playhead, self.playing)
+        {
+            self.status = format!("Audio playback failed: {error:#}");
+            self.playing = false;
+        }
 
         if let Some(frame) = self.decoder.try_frame() {
             let mut rgba = Vec::with_capacity(frame.pixels.len() / 3 * 4);
@@ -281,6 +369,9 @@ impl eframe::App for RustCut {
             );
             self.texture = Some(ctx.load_texture("preview", image, egui::TextureOptions::LINEAR));
             self.frame = Some(frame);
+        }
+        if let Some(error) = self.decoder.try_error() {
+            self.status = format!("Preview failed: {error}");
         }
         self.request_preview();
         self.poll_export();
@@ -304,7 +395,7 @@ impl eframe::App for RustCut {
                     if ui.button("Save project").clicked() {
                         self.save_project();
                     }
-                    if ui.button("Export MP4").clicked() {
+                    if ui.button("Export").clicked() {
                         self.export_open = true;
                     }
                 });
@@ -382,23 +473,104 @@ impl eframe::App for RustCut {
             .show(ctx, |ui| {
                 ui.heading("Properties");
                 if let Some(id) = self.selected_clip {
+                    let mut property_before = None;
+                    let mut property_changed = false;
+                    let mut property_drag_started = false;
                     if let Some(clip) = self.project.clip_mut(id) {
+                        property_before = Some(clip.clone());
                         ui.label(format!("Clip: {}", clip.name));
-                        ui.add(egui::Slider::new(&mut clip.volume, 0.0..=2.0).text("Volume"));
-                        ui.checkbox(&mut clip.muted, "Mute");
-                        ui.add(
+                        let volume =
+                            ui.add(egui::Slider::new(&mut clip.volume, 0.0..=2.0).text("Volume"));
+                        let mute = ui.checkbox(&mut clip.muted, "Mute");
+                        let brightness = ui.add(
                             egui::Slider::new(&mut clip.brightness, -1.0..=1.0).text("Brightness"),
                         );
-                        ui.add(egui::Slider::new(&mut clip.contrast, 0.0..=2.0).text("Contrast"));
+                        let contrast = ui
+                            .add(egui::Slider::new(&mut clip.contrast, 0.0..=2.0).text("Contrast"));
+                        let previous_rotation = clip.rotation_degrees;
+                        egui::ComboBox::from_label("Rotation")
+                            .selected_text(format!("{} deg", clip.rotation_degrees))
+                            .show_ui(ui, |ui| {
+                                for degrees in [0, 90, 180, 270] {
+                                    ui.selectable_value(
+                                        &mut clip.rotation_degrees,
+                                        degrees,
+                                        format!("{degrees} deg"),
+                                    );
+                                }
+                            });
+                        let rotation_changed = previous_rotation != clip.rotation_degrees;
+                        property_changed = [
+                            volume.changed(),
+                            mute.changed(),
+                            brightness.changed(),
+                            contrast.changed(),
+                            rotation_changed,
+                        ]
+                        .into_iter()
+                        .any(|changed| changed);
+                        property_drag_started = [
+                            volume.drag_started(),
+                            brightness.drag_started(),
+                            contrast.drag_started(),
+                        ]
+                        .into_iter()
+                        .any(|started| started);
                         ui.horizontal(|ui| {
                             if ui.button("Split").clicked() {
-                                self.project.split_clip(id, self.playhead);
+                                let before = self.project.clone();
+                                if self.project.split_clip(id, self.playhead) {
+                                    self.history.push(&before);
+                                    self.status = "Split clip".into();
+                                }
                             }
                             if ui.button("Delete").clicked() {
-                                self.project.delete_clip(id);
-                                self.selected_clip = None;
+                                let before = self.project.clone();
+                                if self.project.delete_clip(id) {
+                                    self.history.push(&before);
+                                    self.selected_clip = None;
+                                    self.status = "Deleted clip".into();
+                                }
                             }
                         });
+                        ui.horizontal(|ui| {
+                            if ui.button("Duplicate").clicked() {
+                                let before = self.project.clone();
+                                if let Some(duplicate_id) = self.project.duplicate_clip(id) {
+                                    self.history.push(&before);
+                                    self.selected_clip = Some(duplicate_id);
+                                    self.status = "Duplicated clip after source".into();
+                                }
+                            }
+                            if ui.button("Ripple delete").clicked() {
+                                let before = self.project.clone();
+                                if self.project.ripple_delete_clip(id) {
+                                    self.history.push(&before);
+                                    self.status = "Ripple deleted clip on its track".into();
+                                    self.selected_clip = None;
+                                }
+                            }
+                        });
+                    }
+                    if let Some(before_clip) = property_before {
+                        if property_drag_started && self.pending_property_history.is_none() {
+                            let mut before_project = self.project.clone();
+                            if let Some(clip) = before_project.clip_mut(id) {
+                                *clip = before_clip.clone();
+                            }
+                            self.pending_property_history = Some((before_project, false));
+                        }
+                        if property_changed {
+                            if let Some((_, changed)) = &mut self.pending_property_history {
+                                *changed = true;
+                            } else {
+                                let mut before_project = self.project.clone();
+                                if let Some(clip) = before_project.clip_mut(id) {
+                                    *clip = before_clip;
+                                }
+                                self.history.push(&before_project);
+                            }
+                        }
                     }
                 } else {
                     ui.label("Select a clip");
@@ -466,16 +638,11 @@ impl eframe::App for RustCut {
                 let painter = ui.painter();
                 painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(24, 24, 28));
                 let duration = self.project.duration().max(10 * TICK);
-                let pixels_per_tick = rect.width() as f64 * self.zoom / duration as f64;
-
-                if response.clicked() {
-                    if let Some(position) = response.interact_pointer_pos() {
-                        let tick =
-                            ((position.x - rect.left()) as f64 / pixels_per_tick).round() as Tick;
-                        self.playhead = self.project.snap(tick.clamp(0, duration));
-                        self.request_preview();
-                    }
-                }
+                let pixels_per_tick =
+                    (rect.width() as f64 * self.zoom / duration as f64).max(0.001);
+                let mut clicked_clip = false;
+                let mut started_drag = None;
+                let mut dragged_pointer = None;
 
                 let track_height = (rect.height() - 20.0) / self.project.tracks.len().max(1) as f32;
                 for (track_index, track) in self.project.tracks.iter().enumerate() {
@@ -521,16 +688,103 @@ impl eframe::App for RustCut {
                             egui::FontId::proportional(12.0),
                             egui::Color32::WHITE,
                         );
-                        if let Some(pointer) = response.interact_pointer_pos() {
-                            if response.drag_started() && clip_rect.contains(pointer) {
-                                self.selected_clip = Some(clip.id);
-                            }
-                        }
-                        if clip_rect.contains(ctx.pointer_interact_pos().unwrap_or_default())
-                            && ctx.input(|input| input.pointer.primary_clicked())
-                        {
+                        let handle_color = egui::Color32::from_rgb(205, 215, 235);
+                        painter.line_segment(
+                            [
+                                egui::pos2(clip_rect.left() + 3.0, clip_rect.center().y - 5.0),
+                                egui::pos2(clip_rect.left() + 3.0, clip_rect.center().y + 5.0),
+                            ],
+                            egui::Stroke::new(2.0_f32, handle_color),
+                        );
+                        painter.line_segment(
+                            [
+                                egui::pos2(clip_rect.right() - 3.0, clip_rect.center().y - 5.0),
+                                egui::pos2(clip_rect.right() - 3.0, clip_rect.center().y + 5.0),
+                            ],
+                            egui::Stroke::new(2.0_f32, handle_color),
+                        );
+                        let clip_response = ui
+                            .interact(
+                                clip_rect,
+                                egui::Id::new(("timeline_clip", clip.id)),
+                                egui::Sense::click_and_drag(),
+                            )
+                            .on_hover_text("Drag the clip to move it; drag an edge to trim");
+                        if clip_response.clicked() {
+                            clicked_clip = true;
                             self.selected_clip = Some(clip.id);
                             self.playhead = clip.timeline_start;
+                        }
+                        if clip_response.drag_started() {
+                            if let Some(pointer) = clip_response.interact_pointer_pos() {
+                                let edge_width = clip_rect.width().min(12.0);
+                                let mode = if pointer.x <= clip_rect.left() + edge_width {
+                                    TimelineDragMode::TrimLeft
+                                } else if pointer.x >= clip_rect.right() - edge_width {
+                                    TimelineDragMode::TrimRight
+                                } else {
+                                    TimelineDragMode::Move
+                                };
+                                started_drag = Some(TimelineDrag {
+                                    clip_id: clip.id,
+                                    mode,
+                                    pointer_start_x: pointer.x,
+                                    pixels_per_tick,
+                                    timeline_start: clip.timeline_start,
+                                    duration: clip.duration,
+                                });
+                            }
+                        }
+                        if clip_response.dragged() {
+                            dragged_pointer = clip_response.interact_pointer_pos();
+                        }
+                    }
+                }
+                if response.clicked() && !clicked_clip {
+                    if let Some(position) = response.interact_pointer_pos() {
+                        let tick =
+                            ((position.x - rect.left()) as f64 / pixels_per_tick).round() as Tick;
+                        self.playhead = self.project.snap(tick.clamp(0, duration));
+                        self.request_preview();
+                    }
+                }
+                if let Some(drag) = started_drag {
+                    self.selected_clip = Some(drag.clip_id);
+                    self.history.push(&self.project);
+                    self.timeline_drag = Some(drag);
+                }
+                if let (Some(drag), Some(pointer)) = (self.timeline_drag, dragged_pointer) {
+                    let delta = ((pointer.x - drag.pointer_start_x) as f64 / drag.pixels_per_tick)
+                        .round() as Tick;
+                    let changed = match drag.mode {
+                        TimelineDragMode::Move => self
+                            .project
+                            .move_clip(drag.clip_id, drag.timeline_start.saturating_add(delta)),
+                        TimelineDragMode::TrimLeft => self.project.trim_clip_left(
+                            drag.clip_id,
+                            drag.timeline_start.saturating_add(delta),
+                        ),
+                        TimelineDragMode::TrimRight => self.project.trim_clip_right(
+                            drag.clip_id,
+                            drag.timeline_start
+                                .saturating_add(drag.duration)
+                                .saturating_add(delta),
+                        ),
+                    };
+                    if changed {
+                        self.status = match drag.mode {
+                            TimelineDragMode::Move => "Moved clip".into(),
+                            TimelineDragMode::TrimLeft | TimelineDragMode::TrimRight => {
+                                "Trimmed clip".into()
+                            }
+                        };
+                    }
+                }
+                if ctx.input(|input| input.pointer.any_released()) {
+                    self.timeline_drag = None;
+                    if let Some((before_project, changed)) = self.pending_property_history.take() {
+                        if changed {
+                            self.history.push(&before_project);
                         }
                     }
                 }
@@ -545,32 +799,53 @@ impl eframe::App for RustCut {
             });
 
         if self.export_open {
-            egui::Window::new("Export MP4")
+            egui::Window::new("Export")
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label("Output");
-                    ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("export_format")
+                        .selected_text(match self.export_format {
+                            ExportFormat::Mp4 => "MP4 video",
+                            ExportFormat::Wav => "WAV audio",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.export_format,
+                                ExportFormat::Mp4,
+                                "MP4 video",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_format,
+                                ExportFormat::Wav,
+                                "WAV audio",
+                            );
+                        });
+                    if self.export_format == ExportFormat::Mp4 {
+                        ui.label("Video output");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.export_options.width)
+                                    .range(320..=7680)
+                                    .prefix("W "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.export_options.height)
+                                    .range(240..=4320)
+                                    .prefix("H "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.export_options.fps)
+                                    .range(1..=120)
+                                    .prefix("fps "),
+                            );
+                        });
                         ui.add(
-                            egui::DragValue::new(&mut self.export_options.width)
-                                .range(320..=7680)
-                                .prefix("W "),
+                            egui::Slider::new(&mut self.export_options.crf, 10..=32)
+                                .text("Quality (CRF)"),
                         );
-                        ui.add(
-                            egui::DragValue::new(&mut self.export_options.height)
-                                .range(240..=4320)
-                                .prefix("H "),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut self.export_options.fps)
-                                .range(1..=120)
-                                .prefix("fps "),
-                        );
-                    });
-                    ui.add(
-                        egui::Slider::new(&mut self.export_options.crf, 10..=32)
-                            .text("Quality (CRF)"),
-                    );
+                    } else {
+                        ui.label("48 kHz, 16-bit PCM audio");
+                    }
                     if self.export_busy {
                         ui.add(egui::ProgressBar::new(self.export_progress).animate(true));
                         if ui.button("Cancel").clicked() {

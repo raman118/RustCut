@@ -1,0 +1,29 @@
+RustCut baseline — 2026-12-01 — commit ecab679
+
+cargo fmt --all -- --check
+exit: 0
+
+cargo check --workspace
+exit: 0
+
+cargo clippy --workspace --all-targets -- -D warnings
+exit: 0
+
+cargo test --workspace
+exit: 0
+2 library unit tests passed; 1 multimedia integration test passed; 0 failed.
+
+cargo build --release
+exit: 0
+
+GUI smoke:
+timeout 4s target/release/rustcut
+exit: 124 (expected timeout after the application remained alive for the full check)
+
+Hardware encoder smoke:
+1-second synthetic 320x240, 24 fps source -> h264_nvenc MP4
+FFprobe verified codec=h264, width=320, height=240, avg_frame_rate=24/1
+FFmpeg decoded the exported file successfully (exit 0).
+
+Dependency scanners:
+cargo-audit unavailable; cargo-deny unavailable.

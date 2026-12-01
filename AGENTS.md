@@ -21,3 +21,9 @@
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace`, and `cargo build --release`.
 - Use synthetic media for integration tests and report FFprobe facts.
+
+## Karpathy Guidelines
+- Read `.github/skills/karpathy-guidelines/SKILL.md` before implementation or review.
+- Surface assumptions and tradeoffs, define measurable acceptance criteria, and verify behavior with tests.
+- Prefer the smallest implementation that solves the task; avoid speculative abstractions.
+- Make surgical changes and preserve existing code, comments, and user modifications.
