@@ -1,5 +1,14 @@
 RustCut verification history — 2026-12-01
 
+Latest ripple-delete quality gates:
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+all exited 0; 29 library unit tests and 4 multimedia integration tests passed.
+GUI startup smoke remains alive for its expected 4-second timeout; pointer gestures are not verified.
+
 Latest audio-export quality gates:
 cargo fmt --all -- --check
 exit: 0

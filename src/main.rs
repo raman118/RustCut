@@ -471,11 +471,27 @@ impl eframe::App for RustCut {
                         ui.add(egui::Slider::new(&mut clip.contrast, 0.0..=2.0).text("Contrast"));
                         ui.horizontal(|ui| {
                             if ui.button("Split").clicked() {
-                                self.project.split_clip(id, self.playhead);
+                                let before = self.project.clone();
+                                if self.project.split_clip(id, self.playhead) {
+                                    self.history.push(&before);
+                                    self.status = "Split clip".into();
+                                }
                             }
                             if ui.button("Delete").clicked() {
-                                self.project.delete_clip(id);
-                                self.selected_clip = None;
+                                let before = self.project.clone();
+                                if self.project.delete_clip(id) {
+                                    self.history.push(&before);
+                                    self.selected_clip = None;
+                                    self.status = "Deleted clip".into();
+                                }
+                            }
+                            if ui.button("Ripple delete").clicked() {
+                                let before = self.project.clone();
+                                if self.project.ripple_delete_clip(id) {
+                                    self.history.push(&before);
+                                    self.status = "Ripple deleted clip on its track".into();
+                                    self.selected_clip = None;
+                                }
                             }
                         });
                     }

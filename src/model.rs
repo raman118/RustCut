@@ -296,10 +296,42 @@ impl Project {
         true
     }
 
-    pub fn delete_clip(&mut self, clip_id: u64) {
+    pub fn delete_clip(&mut self, clip_id: u64) -> bool {
+        let exists = self
+            .tracks
+            .iter()
+            .any(|track| track.clips.iter().any(|clip| clip.id == clip_id));
+        if !exists {
+            return false;
+        }
         for track in &mut self.tracks {
             track.clips.retain(|c| c.id != clip_id);
         }
+        true
+    }
+
+    pub fn ripple_delete_clip(&mut self, clip_id: u64) -> bool {
+        for track in &mut self.tracks {
+            let Some(index) = track.clips.iter().position(|clip| clip.id == clip_id) else {
+                continue;
+            };
+            let clip = &track.clips[index];
+            let Some(end) = clip.timeline_start.checked_add(clip.duration) else {
+                return false;
+            };
+            if clip.timeline_start < 0 || clip.duration <= 0 {
+                return false;
+            }
+            let duration = clip.duration;
+            track.clips.remove(index);
+            for following in &mut track.clips {
+                if following.timeline_start >= end {
+                    following.timeline_start -= duration;
+                }
+            }
+            return true;
+        }
+        false
     }
 
     pub fn clip_mut(&mut self, clip_id: u64) -> Option<&mut Clip> {
@@ -453,6 +485,50 @@ mod tests {
         assert_eq!(project.tracks[0].clips.len(), 2);
         assert_eq!(project.tracks[0].clips[0].duration, 4 * TICK);
         assert_eq!(project.tracks[0].clips[1].source_in, 4 * TICK);
+        assert_eq!(project.tracks[0].clips[1].timeline_start, 4 * TICK);
+    }
+
+    #[test]
+    fn ripple_delete_shifts_only_later_clips_on_the_same_track() {
+        let mut project = project_with_video_clip();
+        let removed_id = project.tracks[0].clips[0].id;
+        {
+            let clip = project.clip_mut(removed_id).unwrap();
+            clip.timeline_start = 2 * TICK;
+            clip.duration = 2 * TICK;
+        }
+        let mut overlapping = project.tracks[0].clips[0].clone();
+        overlapping.id = project.next_clip_id;
+        project.next_clip_id += 1;
+        overlapping.timeline_start = 3 * TICK;
+        overlapping.duration = TICK;
+        let mut following = overlapping.clone();
+        following.id = project.next_clip_id;
+        project.next_clip_id += 1;
+        following.timeline_start = 6 * TICK;
+        following.source_in = 4 * TICK;
+        following.duration = TICK;
+        project.tracks[0].clips.extend([overlapping, following]);
+        let mut other_track = project.tracks[0].clips[0].clone();
+        other_track.id = project.next_clip_id;
+        project.next_clip_id += 1;
+        other_track.track = 1;
+        other_track.timeline_start = 8 * TICK;
+        project.tracks[1].clips.push(other_track);
+
+        let mut history = History::default();
+        history.push(&project);
+        assert!(project.ripple_delete_clip(removed_id));
+        assert!(project.clip_mut(removed_id).is_none());
+        assert_eq!(project.tracks[0].clips[0].timeline_start, 3 * TICK);
+        assert_eq!(project.tracks[0].clips[1].timeline_start, 4 * TICK);
+        assert_eq!(project.tracks[1].clips[0].timeline_start, 8 * TICK);
+
+        assert!(history.undo(&mut project));
+        assert_eq!(project.tracks[0].clips[0].timeline_start, 2 * TICK);
+        assert_eq!(project.tracks[0].clips[2].timeline_start, 6 * TICK);
+        assert!(history.redo(&mut project));
+        assert!(project.clip_mut(removed_id).is_none());
         assert_eq!(project.tracks[0].clips[1].timeline_start, 4 * TICK);
     }
 

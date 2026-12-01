@@ -253,6 +253,20 @@
       "evidence": ["Export dialog selects MP4 or WAV; audio-only WAV uses the shared timeline mixer and sample-delay filters at 48 kHz. Synthetic tests verify multi-track offsets at early/middle/tail positions, PCM stream/rate/duration, all-muted rejection, source preservation, existing-destination preservation, and cancelled-temp cleanup; full workspace gates pass."],
       "retry_count": 2,
       "blocker": null
+    },
+    {
+      "id": "ripple-delete",
+      "description": "Add deterministic same-track ripple deletion to timeline model and UI with undo/redo coverage.",
+      "priority": "P1",
+      "owner": "timeline-engineer",
+      "dependencies": ["repository-audit", "baseline-verification"],
+      "owned_files": ["src/model.rs", "src/main.rs"],
+      "acceptance_criteria": ["Clip is removed and later clips on that track shift by its duration", "Other tracks remain unchanged", "Undo/redo round-trip restores exact clip positions", "UI exposes the operation"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Same-track ripple delete shifts only later clips, preserves overlapping and other-track clips, and round-trips through undo/redo; inspector exposes ripple, split, and normal delete with history snapshots; full workspace gates pass."],
+      "retry_count": 1,
+      "blocker": null
     }
   ]
 }

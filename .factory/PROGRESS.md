@@ -55,3 +55,9 @@
 - Reused the timeline audio mixer for both WAV and MP4, replacing timestamp-only offsets with 48 kHz sample delays so clip audio remains present after timeline offsets.
 - Synthetic checks verify WAV stream/codec/sample rate/duration, audio at multiple timeline positions, MP4 delayed audio, source-media preservation, and failure preserving an existing WAV.
 - Full format/check/clippy/test/release gates pass: 28 unit and 4 multimedia integration tests. WAV and MP4 timelines both verify signal after clip offsets.
+
+## 2026-12-01 — Same-track ripple delete
+
+- Added a deterministic model operation that removes a clip and shifts only later clips on that track left by the removed duration; clips on other tracks and clips overlapping the deleted range are unchanged.
+- Added the operation to the clip inspector with an undo snapshot; inspector split/delete actions now record history only when successful.
+- Model tests cover track isolation, overlap semantics, and undo/redo round trips. Full format/check/clippy/test/release gates pass: 29 unit and 4 multimedia integration tests. GUI interaction itself remains unautomated.
