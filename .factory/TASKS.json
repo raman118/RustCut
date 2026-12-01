@@ -267,6 +267,20 @@
       "evidence": ["Same-track ripple delete shifts only later clips, preserves overlapping and other-track clips, and round-trips through undo/redo; inspector exposes ripple, split, and normal delete with history snapshots; full workspace gates pass."],
       "retry_count": 1,
       "blocker": null
+    },
+    {
+      "id": "clip-duplication",
+      "description": "Duplicate clips immediately after their source on the same track while preserving source timing and properties.",
+      "priority": "P1",
+      "owner": "timeline-engineer",
+      "dependencies": ["repository-audit", "baseline-verification"],
+      "owned_files": ["src/model.rs", "src/main.rs"],
+      "acceptance_criteria": ["Duplicate receives a unique ID and starts at the source clip end", "Source range and clip properties are preserved", "UI exposes the action with undo/redo"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Duplicate receives a unique ID, is inserted immediately after the source on the same track, and preserves timing/properties; UI action records an undo snapshot; unit tests verify undo/redo and full workspace gates pass."],
+      "retry_count": 0,
+      "blocker": null
     }
   ]
 }

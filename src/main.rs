@@ -485,6 +485,16 @@ impl eframe::App for RustCut {
                                     self.status = "Deleted clip".into();
                                 }
                             }
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("Duplicate").clicked() {
+                                let before = self.project.clone();
+                                if let Some(duplicate_id) = self.project.duplicate_clip(id) {
+                                    self.history.push(&before);
+                                    self.selected_clip = Some(duplicate_id);
+                                    self.status = "Duplicated clip after source".into();
+                                }
+                            }
                             if ui.button("Ripple delete").clicked() {
                                 let before = self.project.clone();
                                 if self.project.ripple_delete_clip(id) {

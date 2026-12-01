@@ -61,3 +61,9 @@
 - Added a deterministic model operation that removes a clip and shifts only later clips on that track left by the removed duration; clips on other tracks and clips overlapping the deleted range are unchanged.
 - Added the operation to the clip inspector with an undo snapshot; inspector split/delete actions now record history only when successful.
 - Model tests cover track isolation, overlap semantics, and undo/redo round trips. Full format/check/clippy/test/release gates pass: 29 unit and 4 multimedia integration tests. GUI interaction itself remains unautomated.
+
+## 2026-12-01 — Clip duplication
+
+- Added same-track clip duplication immediately after the source, preserving source timing, audio/video properties, and a unique project clip ID.
+- Added a clip-inspector action with undo history; model tests verify property preservation and undo/redo restoration.
+- Full format/check/clippy/test/release gates pass: 30 unit and 4 multimedia integration tests. GUI startup and pointer interaction still require separate verification.

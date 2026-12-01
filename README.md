@@ -10,7 +10,7 @@ RustCut is a local-first desktop video editor written in Rust. It uses egui for 
 - Separate video and audio tracks
 - Timeline playhead, seek, frame stepping, zoom, snapping, clip selection, move, edge trim and same-track ripple delete
 - FFplay audio playback for active clips with timeline seeking, pause/resume, volume and mute
-- Clip splitting and deletion with snapshot undo/redo
+- Clip splitting, duplication, deletion and same-track ripple delete with snapshot undo/redo
 - Raw-RGB preview decoding with latest-request coalescing and stale-frame rejection
 - MP4 H.264/AAC export with resolution, frame rate, CRF controls, black gaps and mixed audio tracks
 - WAV audio-only export with timeline offsets, mixing, volume and mute

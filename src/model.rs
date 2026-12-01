@@ -334,6 +334,32 @@ impl Project {
         false
     }
 
+    pub fn duplicate_clip(&mut self, clip_id: u64) -> Option<u64> {
+        let original = self
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == clip_id)?
+            .clone();
+        let timeline_start = original.timeline_start.checked_add(original.duration)?;
+        let duplicate_id = self.next_clip_id;
+        let next_clip_id = duplicate_id.checked_add(1)?;
+        if original.timeline_start < 0 || original.duration <= 0 {
+            return None;
+        }
+        let track = self
+            .tracks
+            .iter_mut()
+            .find(|track| track.clips.iter().any(|clip| clip.id == clip_id))?;
+        let index = track.clips.iter().position(|clip| clip.id == clip_id)?;
+        let mut duplicate = original;
+        duplicate.id = duplicate_id;
+        duplicate.timeline_start = timeline_start;
+        self.next_clip_id = next_clip_id;
+        track.clips.insert(index + 1, duplicate);
+        Some(duplicate_id)
+    }
+
     pub fn clip_mut(&mut self, clip_id: u64) -> Option<&mut Clip> {
         self.tracks
             .iter_mut()
@@ -530,6 +556,43 @@ mod tests {
         assert!(history.redo(&mut project));
         assert!(project.clip_mut(removed_id).is_none());
         assert_eq!(project.tracks[0].clips[1].timeline_start, 4 * TICK);
+    }
+
+    #[test]
+    fn duplicate_clip_preserves_source_properties_and_undoes() {
+        let mut project = project_with_video_clip();
+        let source_id = project.tracks[0].clips[0].id;
+        {
+            let source = project.clip_mut(source_id).unwrap();
+            source.volume = 0.75;
+            source.muted = true;
+            source.brightness = 0.25;
+            source.contrast = 1.5;
+        }
+        let next_id = project.next_clip_id;
+        let mut history = History::default();
+        history.push(&project);
+
+        let duplicate_id = project.duplicate_clip(source_id).unwrap();
+        assert_eq!(duplicate_id, next_id);
+        assert_eq!(project.tracks[0].clips.len(), 2);
+        let source = &project.tracks[0].clips[0];
+        let duplicate = &project.tracks[0].clips[1];
+        assert_eq!(duplicate.timeline_start, source.timeline_end());
+        assert_eq!(duplicate.source_in, source.source_in);
+        assert_eq!(duplicate.duration, source.duration);
+        assert_eq!(duplicate.media_path, source.media_path);
+        assert_eq!(duplicate.volume, source.volume);
+        assert_eq!(duplicate.muted, source.muted);
+        assert_eq!(duplicate.brightness, source.brightness);
+        assert_eq!(duplicate.contrast, source.contrast);
+
+        assert!(history.undo(&mut project));
+        assert_eq!(project.tracks[0].clips.len(), 1);
+        assert_eq!(project.next_clip_id, next_id);
+        assert!(history.redo(&mut project));
+        assert_eq!(project.tracks[0].clips.len(), 2);
+        assert_eq!(project.tracks[0].clips[1].id, duplicate_id);
     }
 
     fn project_with_video_clip() -> Project {
