@@ -57,6 +57,8 @@ pub struct Clip {
     pub muted: bool,
     pub brightness: f32,
     pub contrast: f32,
+    #[serde(default)]
+    pub rotation_degrees: i16,
 }
 
 impl Clip {
@@ -163,6 +165,7 @@ impl Project {
             muted: false,
             brightness: 0.0,
             contrast: 1.0,
+            rotation_degrees: 0,
         };
         self.next_clip_id += 1;
         self.tracks[track].clips.push(clip);
@@ -607,12 +610,14 @@ mod tests {
         clip.muted = true;
         clip.brightness = 0.3;
         clip.contrast = 1.4;
+        clip.rotation_degrees = 90;
         assert!(history.undo(&mut project));
         let clip = &project.tracks[0].clips[0];
         assert_eq!(clip.volume, 1.0);
         assert!(!clip.muted);
         assert_eq!(clip.brightness, 0.0);
         assert_eq!(clip.contrast, 1.0);
+        assert_eq!(clip.rotation_degrees, 0);
 
         assert!(history.redo(&mut project));
         let clip = &project.tracks[0].clips[0];
@@ -620,6 +625,20 @@ mod tests {
         assert!(clip.muted);
         assert_eq!(clip.brightness, 0.3);
         assert_eq!(clip.contrast, 1.4);
+        assert_eq!(clip.rotation_degrees, 90);
+    }
+
+    #[test]
+    fn projects_without_rotation_field_load_with_default_rotation() {
+        let project = project_with_video_clip();
+        let mut serialized = serde_json::to_value(project).unwrap();
+        serialized["tracks"][0]["clips"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("rotation_degrees");
+
+        let loaded: Project = serde_json::from_value(serialized).unwrap();
+        assert_eq!(loaded.tracks[0].clips[0].rotation_degrees, 0);
     }
 
     fn project_with_video_clip() -> Project {

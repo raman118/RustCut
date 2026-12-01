@@ -295,6 +295,20 @@
       "evidence": ["Inspector volume, mute, brightness, and contrast changes push pre-edit snapshots; slider drags hold a single pre-drag snapshot and push it on pointer release only if changed. Model undo/redo coverage passes; full format/check/clippy/test/release gates pass. GUI interaction remains unautomated."],
       "retry_count": 0,
       "blocker": null
+    },
+    {
+      "id": "quarter-turn-rotation",
+      "description": "Add validated clip rotation in quarter-turn increments and apply it identically in preview and export.",
+      "priority": "P1",
+      "owner": "effects-engineer",
+      "dependencies": ["video-color-adjustments", "property-undo"],
+      "owned_files": ["src/effects.rs", "src/model.rs", "src/preview.rs", "src/export.rs", "src/main.rs", "tests/multimedia.rs"],
+      "acceptance_criteria": ["0, 90, 180 and 270 degree rotations have deterministic filters", "Preview and export show the same rotated content while maintaining output dimensions", "Legacy projects without rotation data load as 0 degrees", "Unsupported values fail explicitly"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Validated filters map 0/90/180/270 degrees and reject unsupported values; the inspector exposes rotation with undo, preview requests refresh when properties change, and preview/export integration checks verify a rotated synthetic gradient plus unchanged 320x240 export dimensions. Legacy project JSON defaults rotation to 0; full format/check/clippy/test/release gates pass."],
+      "retry_count": 0,
+      "blocker": null
     }
   ]
 }

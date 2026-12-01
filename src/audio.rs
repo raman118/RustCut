@@ -271,6 +271,7 @@ mod tests {
             muted: false,
             brightness: 0.0,
             contrast: 1.0,
+            rotation_degrees: 0,
         };
 
         assert_eq!(
@@ -297,6 +298,7 @@ mod tests {
                 muted: false,
                 brightness: 0.0,
                 contrast: 1.0,
+                rotation_degrees: 0,
             })
             .collect();
         let mut player = AudioPlayer::default();
@@ -341,6 +343,7 @@ mod tests {
             muted: false,
             brightness: 0.0,
             contrast: 1.0,
+            rotation_degrees: 0,
         };
         let mut project = Project::default();
         project.tracks[1].clips.push(clip);

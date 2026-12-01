@@ -24,8 +24,9 @@ fn decode_preview(
     time_us: i64,
     brightness: f32,
     contrast: f32,
+    rotation_degrees: i16,
 ) -> PreviewFrame {
-    decoder.request(path, time_us, brightness, contrast);
+    decoder.request_with_rotation(path, time_us, brightness, contrast, rotation_degrees);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(frame) = decoder.try_frame() {
@@ -50,6 +51,42 @@ fn pixel_standard_deviation(pixels: &[u8]) -> f64 {
         .map(|pixel| (f64::from(*pixel) - mean).powi(2))
         .sum::<f64>()
         / pixels.len() as f64)
+        .sqrt()
+}
+
+fn line_mean_variation(
+    pixels: &[u8],
+    width: usize,
+    bounds: (usize, usize, usize, usize),
+    rows: bool,
+) -> f64 {
+    let (left, top, right, bottom) = bounds;
+    let line_count = if rows { bottom - top } else { right - left };
+    let pixel_count = if rows { right - left } else { bottom - top };
+    let means = (0..line_count)
+        .map(|line| {
+            let sum = (0..pixel_count)
+                .flat_map(|offset| {
+                    let (x, y) = if rows {
+                        (left + offset, top + line)
+                    } else {
+                        (left + line, top + offset)
+                    };
+                    let start = (y * width + x) * 3;
+                    pixels[start..start + 3]
+                        .iter()
+                        .map(|value| u64::from(*value))
+                })
+                .sum::<u64>();
+            sum as f64 / (pixel_count * 3) as f64
+        })
+        .collect::<Vec<_>>();
+    let mean = means.iter().sum::<f64>() / means.len() as f64;
+    (means
+        .iter()
+        .map(|value| (value - mean).powi(2))
+        .sum::<f64>()
+        / means.len() as f64)
         .sqrt()
 }
 
@@ -127,21 +164,31 @@ fn inspect_export_and_project_round_trip() {
     assert!(media.has_audio);
 
     let preview = PreviewDecoder::new();
-    let frame = decode_preview(&preview, &input, 500_000, 0.0, 1.0);
+    let frame = decode_preview(&preview, &input, 500_000, 0.0, 1.0, 0);
     assert_eq!((frame.width, frame.height), (640, 360));
     assert_eq!(frame.pixels.len(), 640 * 360 * 3);
     assert!(frame.pixels.iter().any(|pixel| *pixel != 0));
-    let brighter = decode_preview(&preview, &input, 500_000, 0.25, 1.0);
+    let brighter = decode_preview(&preview, &input, 500_000, 0.25, 1.0, 0);
     assert!(
         average_pixel_value(&brighter.pixels) > average_pixel_value(&frame.pixels) + 30.0,
         "brightness adjustment did not materially brighten the preview"
     );
-    let higher_contrast = decode_preview(&preview, &input, 500_000, 0.0, 1.5);
+    let higher_contrast = decode_preview(&preview, &input, 500_000, 0.0, 1.5, 0);
     let default_deviation = pixel_standard_deviation(&frame.pixels);
     let adjusted_deviation = pixel_standard_deviation(&higher_contrast.pixels);
     assert!(
         adjusted_deviation > default_deviation * 1.1,
         "contrast adjustment did not increase preview contrast: {default_deviation} -> {adjusted_deviation}"
+    );
+    let rotated_preview = decode_preview(&preview, &input, 500_000, 0.0, 1.0, 90);
+    assert_eq!((rotated_preview.width, rotated_preview.height), (640, 360));
+    let rotated_preview_rows =
+        line_mean_variation(&rotated_preview.pixels, 640, (185, 45, 455, 315), true);
+    let rotated_preview_columns =
+        line_mean_variation(&rotated_preview.pixels, 640, (185, 45, 455, 315), false);
+    assert!(
+        rotated_preview_rows > rotated_preview_columns * 2.0,
+        "90-degree preview rotation did not turn the horizontal gradient vertical: rows {rotated_preview_rows}, columns {rotated_preview_columns}"
     );
 
     let mut importer = MediaImporter::new();
@@ -184,6 +231,7 @@ fn inspect_export_and_project_round_trip() {
             muted: false,
             brightness: 0.0,
             contrast: 1.0,
+            rotation_degrees: 0,
         }],
     });
     let project_path = directory.path().join("test.rustcut");
@@ -280,6 +328,50 @@ fn inspect_export_and_project_round_trip() {
         pixel_standard_deviation(&contrast_frame) > pixel_standard_deviation(&source_frame) * 1.1,
         "contrast adjustment did not increase export contrast"
     );
+    let mut rotated_project = loaded.clone();
+    let rotated_clip = rotated_project.clip_mut(clip_id).unwrap();
+    rotated_clip.brightness = 0.0;
+    rotated_clip.contrast = 1.0;
+    rotated_clip.rotation_degrees = 90;
+    let rotated_output = directory.path().join("rotated-export.mp4");
+    export_project(
+        &rotated_project,
+        &rotated_output,
+        &ExportOptions {
+            width: 320,
+            height: 240,
+            fps: 30,
+            crf: 22,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap();
+    let rotated_dimensions = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=s=x:p=0",
+        ])
+        .arg(&rotated_output)
+        .output()
+        .unwrap();
+    assert!(rotated_dimensions.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&rotated_dimensions.stdout).trim(),
+        "320x240"
+    );
+    let rotated_frame = first_rgb_frame(&rotated_output);
+    assert!(
+        line_mean_variation(&rotated_frame, 320, (70, 30, 250, 210), true)
+            > line_mean_variation(&rotated_frame, 320, (70, 30, 250, 210), false) * 2.0,
+        "90-degree export rotation did not turn the horizontal gradient vertical"
+    );
     let status = Command::new("ffprobe")
         .args([
             "-v",
@@ -350,6 +442,7 @@ fn export_rejects_network_media_paths() {
         muted: false,
         brightness: 0.0,
         contrast: 1.0,
+        rotation_degrees: 0,
     });
 
     let error = export_project(

@@ -1,5 +1,16 @@
 RustCut verification history — 2026-12-01
 
+Latest quarter-turn rotation quality gates:
+cargo fmt --all
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+all exited 0; 33 library unit tests and 4 multimedia integration tests passed.
+Synthetic gradient checks verify 90-degree preview/export orientation; FFprobe verifies rotated output remains 320x240. Legacy project JSON defaults to zero-degree rotation.
+release binary: target/release/rustcut
+
 Latest inspector property-undo quality gates:
 cargo fmt --all
 cargo fmt --all -- --check

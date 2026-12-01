@@ -73,3 +73,9 @@
 - Inspector changes to volume, mute, brightness, and contrast now push the pre-edit project state into undo history. Continuous slider drags retain one pre-drag snapshot and commit it on pointer release only when a value changed; checkbox edits commit immediately.
 - Added model undo/redo coverage for all four properties and updated the evidence-backed undo/redo feature classification.
 - Full format/check/clippy/test/release gates pass: 31 unit and 4 multimedia integration tests; release binary is `target/release/rustcut`. GUI pointer interaction, including drag coalescing, remains unautomated.
+
+## 2026-12-01 — Quarter-turn clip rotation
+
+- Added validated 0/90/180/270-degree clip rotation with an inspector selector. Rotation is applied before fit-to-frame in preview and MP4 export, and preview requests refresh when rotation or color properties change.
+- Existing project files without the new field load as 0 degrees; unsupported serialized values fail visibly in preview/export. Rotation participates in duplicate, save/load, and undo snapshots.
+- Synthetic gradient assertions verify 90-degree orientation in decoded preview and exported frames; FFprobe confirms rotated exports retain configured dimensions. Full format/check/clippy/test/release gates pass: 33 unit and 4 multimedia integration tests.

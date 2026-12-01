@@ -37,7 +37,7 @@ struct RustCut {
     playhead: Tick,
     playing: bool,
     last_ui_update: Instant,
-    last_decode_request: Option<(std::path::PathBuf, Tick)>,
+    last_decode_request: Option<(std::path::PathBuf, Tick, i16, u32, u32)>,
     selected_clip: Option<u64>,
     timeline_drag: Option<TimelineDrag>,
     zoom: f64,
@@ -171,20 +171,30 @@ impl RustCut {
         if let Some(clip) = self.clip_at_playhead().cloned() {
             let relative = (self.playhead - clip.timeline_start).clamp(0, clip.duration);
             let source_tick = clip.source_in + relative;
-            let should_request = self
-                .last_decode_request
-                .as_ref()
-                .is_none_or(|(path, tick)| {
-                    path != &clip.media_path || source_tick.abs_diff(*tick) > 33_000
-                });
+            let should_request = self.last_decode_request.as_ref().is_none_or(
+                |(path, tick, rotation, brightness, contrast)| {
+                    path != &clip.media_path
+                        || source_tick.abs_diff(*tick) > 33_000
+                        || *rotation != clip.rotation_degrees
+                        || *brightness != clip.brightness.to_bits()
+                        || *contrast != clip.contrast.to_bits()
+                },
+            );
             if should_request {
-                self.decoder.request(
+                self.decoder.request_with_rotation(
                     &clip.media_path,
                     source_tick,
                     clip.brightness,
                     clip.contrast,
+                    clip.rotation_degrees,
                 );
-                self.last_decode_request = Some((clip.media_path, source_tick));
+                self.last_decode_request = Some((
+                    clip.media_path,
+                    source_tick,
+                    clip.rotation_degrees,
+                    clip.brightness.to_bits(),
+                    clip.contrast.to_bits(),
+                ));
             }
         } else if self.last_decode_request.take().is_some() {
             self.decoder.cancel();
@@ -477,11 +487,25 @@ impl eframe::App for RustCut {
                         );
                         let contrast = ui
                             .add(egui::Slider::new(&mut clip.contrast, 0.0..=2.0).text("Contrast"));
+                        let previous_rotation = clip.rotation_degrees;
+                        egui::ComboBox::from_label("Rotation")
+                            .selected_text(format!("{} deg", clip.rotation_degrees))
+                            .show_ui(ui, |ui| {
+                                for degrees in [0, 90, 180, 270] {
+                                    ui.selectable_value(
+                                        &mut clip.rotation_degrees,
+                                        degrees,
+                                        format!("{degrees} deg"),
+                                    );
+                                }
+                            });
+                        let rotation_changed = previous_rotation != clip.rotation_degrees;
                         property_changed = [
                             volume.changed(),
                             mute.changed(),
                             brightness.changed(),
                             contrast.changed(),
+                            rotation_changed,
                         ]
                         .into_iter()
                         .any(|changed| changed);

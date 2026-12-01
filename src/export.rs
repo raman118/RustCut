@@ -1,4 +1,4 @@
-use crate::effects::color_adjustment_filter;
+use crate::effects::{color_adjustment_filter, rotation_filter};
 use crate::media::ffmpeg_bin;
 use crate::model::{Clip, Project, TrackKind};
 use anyhow::{Context, Result};
@@ -167,6 +167,7 @@ pub fn export_project(
         if clip.timeline_start < timeline_end {
             anyhow::bail!("overlapping video clips are not supported by export");
         }
+        rotation_filter(clip.rotation_degrees)?;
         color_adjustment_filter(clip.brightness, clip.contrast)?;
         timeline_end = end;
     }
@@ -237,10 +238,13 @@ pub fn export_project(
             options.width, options.height, options.width, options.height
         );
         let label = format!("v{index}");
-        let mut filters = format!(
-            "trim=start={start:.6}:duration={duration:.6},setpts=PTS-STARTPTS,{scale},fps={}",
-            options.fps
-        );
+        let mut filters =
+            format!("trim=start={start:.6}:duration={duration:.6},setpts=PTS-STARTPTS");
+        if let Some(rotation) = rotation_filter(clip.rotation_degrees)? {
+            filters.push(',');
+            filters.push_str(rotation);
+        }
+        filters.push_str(&format!(",{scale},fps={}", options.fps));
         if let Some(adjustment) = color_adjustment_filter(clip.brightness, clip.contrast)? {
             filters.push(',');
             filters.push_str(&adjustment);
@@ -530,6 +534,7 @@ mod tests {
             muted: false,
             brightness: 0.0,
             contrast: 1.0,
+            rotation_degrees: 0,
         };
         assert!(ensure_output_is_not_source(&[&clip], &alias).is_err());
         assert!(ensure_output_is_not_source(&[&clip], &hard_link).is_err());
