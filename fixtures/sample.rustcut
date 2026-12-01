@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "name": "Synthetic RustCut Sample",
+  "width": 1280,
+  "height": 720,
+  "frame_rate": {
+    "numerator": 30,
+    "denominator": 1
+  },
+  "tracks": [
+    {
+      "kind": "Video",
+      "name": "Video 1",
+      "clips": [
+        {
+          "id": 1,
+          "media_path": "fixtures/rustcut-sample.mp4",
+          "track": 0,
+          "timeline_start": 0,
+          "source_in": 0,
+          "duration": 10000000,
+          "name": "rustcut-sample.mp4",
+          "volume": 1.0,
+          "muted": false,
+          "brightness": 0.0,
+          "contrast": 1.0
+        }
+      ]
+    },
+    {
+      "kind": "Audio",
+      "name": "Audio 1",
+      "clips": [
+        {
+          "id": 2,
+          "media_path": "fixtures/rustcut-sample.mp4",
+          "track": 1,
+          "timeline_start": 0,
+          "source_in": 0,
+          "duration": 10000000,
+          "name": "rustcut-sample.mp4",
+          "volume": 1.0,
+          "muted": false,
+          "brightness": 0.0,
+          "contrast": 1.0
+        }
+      ]
+    }
+  ],
+  "media": [
+    {
+      "path": "fixtures/rustcut-sample.mp4",
+      "name": "rustcut-sample.mp4",
+      "duration_us": 10000000,
+      "width": 1280,
+      "height": 720,
+      "frame_rate": {
+        "numerator": 30,
+        "denominator": 1
+      },
+      "has_audio": true,
+      "thumbnail": "fixtures/rustcut-sample.jpg"
+    }
+  ],
+  "next_clip_id": 3,
+  "current_path": null
+}

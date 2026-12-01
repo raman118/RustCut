@@ -1,0 +1,8 @@
+/target
+/fixtures/*.mp4
+/fixtures/*.mkv
+/fixtures/*.mov
+/fixtures/*.webm
+/fixtures/*.png
+/fixtures/*.jpg
+/.DS_Store
