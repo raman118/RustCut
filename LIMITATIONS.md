@@ -5,8 +5,8 @@
 - Preview coalesces pending requests and discards stale frames, but cannot interrupt an FFmpeg process already decoding a frame; preview decode errors are not yet surfaced in the UI.
 - Media inspection/thumbnail work is asynchronous with a bounded 256-path pending queue; queue overflow reports skipped paths, but there is no detailed per-item progress indicator.
 - Audio playback is not yet implemented.
-- Timeline clips are visualized, but direct drag-reposition and edge trimming gestures are incomplete.
-- Multiple-clip export is filter-concatenated for video and audio, but timeline gaps are not yet represented.
+- Clip-body move and edge-trim handlers and model invariants are implemented, but interactive GUI gestures have not been manually or automatically verified.
+- Export supports one video track, renders timeline gaps as black, and mixes audio clips from multiple tracks with volume/mute. Overlapping video, additional video tracks, and subtitle tracks are rejected; audio-only export is not implemented.
 - Crop, resize, rotate, fades, transitions and subtitle burn-in are not implemented.
 - Lossless stream-copy trimming is not implemented; exports re-encode.
 - Relinking missing media is not implemented.
@@ -14,4 +14,4 @@
 - Project writes are atomic on the target filesystem, but autosave and crash recovery are not implemented.
 - Speech-to-text is not implemented.
 - GUI interaction in a headless environment requires display verification.
-- Automated GUI interaction was not available; the release executable stayed alive for a 3-second display smoke check on `DISPLAY=:0`.
+- Automated GUI interaction was not available; the release executable stayed alive for a 4-second display smoke check.

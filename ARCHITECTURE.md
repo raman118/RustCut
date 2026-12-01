@@ -14,8 +14,8 @@ A single worker receives latest-only seek requests and runs FFmpeg for a fixed 6
 
 ## Export
 
-FFmpeg builds a filter graph from timeline video clips and trims by microsecond source timing. When every source has audio, matching audio segments are concatenated. Export uses libx264/AAC and runs in a background thread. Local input paths are validated; destinations resolving to source files are rejected. FFmpeg stderr is drained concurrently and bounded to the last 16 KiB for failure diagnostics. Cancellation terminates the FFmpeg subprocess.
+FFmpeg builds a filter graph from the primary video track, orders clips by timeline position, inserts black for gaps, and rejects overlaps or additional video tracks. Audio clips from all audio tracks are trimmed, offset to timeline positions, volume-adjusted/muted, and mixed. Export uses libx264/AAC in a background thread, writes to a unique same-directory temporary file, and only renames it over the destination after successful encoding. Local input paths are validated; destinations resolving to source files are rejected. FFmpeg stderr is drained concurrently and bounded to the last 16 KiB for failure diagnostics. Cancellation terminates the FFmpeg subprocess and removes the temporary output.
 
 ## Boundaries
 
-The MVP deliberately uses FFmpeg subprocesses rather than native codec bindings. Volume, mute, brightness and contrast are stored in the model/UI but are not yet applied during export. Crop, resize, rotate and subtitle burn-in are not implemented.
+The MVP deliberately uses FFmpeg subprocesses rather than native codec bindings. Audio volume and mute are applied during export; brightness and contrast are not. Audio playback, multiple video-track compositing, overlapping video transitions, crop, rotate, and subtitle burn-in are not implemented.

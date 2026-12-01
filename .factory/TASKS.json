@@ -179,10 +179,10 @@
       "owned_files": ["src/model.rs", "src/main.rs"],
       "acceptance_criteria": ["Move and trim preserve valid source ranges", "UI gestures update timeline and undo/redo"],
       "test_commands": ["cargo test --workspace"],
-      "status": "READY",
-      "evidence": [],
+      "status": "REVIEW",
+      "evidence": ["Move/trim bounds and source-time mapping tests pass, including undo/redo round trips; egui body/edge drag handlers compile and release startup smoke passes. Interactive gestures were not automated."],
       "retry_count": 0,
-      "blocker": null
+      "blocker": "Manual or automated GUI gesture verification remains outstanding."
     },
     {
       "id": "audio-playback",
@@ -205,10 +205,10 @@
       "owner": "export-engineer",
       "dependencies": ["repository-audit", "baseline-verification"],
       "owned_files": ["src/export.rs", "tests/multimedia.rs"],
-      "acceptance_criteria": ["Deterministic output for gaps/overlaps/multiple tracks", "FFprobe and decode tests verify timing and streams"],
+      "acceptance_criteria": ["Deterministic output for gaps/overlaps/multiple tracks", "FFprobe and decode tests verify timing and streams", "Failed exports preserve existing destinations and clean temporary files"],
       "test_commands": ["cargo test --workspace"],
-      "status": "READY",
-      "evidence": [],
+      "status": "VERIFIED",
+      "evidence": ["Synthetic FFmpeg/FFprobe tests verify black gaps, timeline duration, overlap and multiple-video-track rejection, multi-track audio mixing, successful replacement of an existing output, preservation of an existing destination on encoder failure, and temporary-file cleanup; full gates pass (18 unit, 3 multimedia integration)."],
       "retry_count": 0,
       "blocker": null
     }

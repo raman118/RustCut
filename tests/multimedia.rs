@@ -1,6 +1,6 @@
 use rustcut::export::{export_project, ExportOptions};
 use rustcut::media::{inspect, MediaImporter};
-use rustcut::model::{Clip, Project, TrackKind};
+use rustcut::model::{Clip, Project, Track, TrackKind};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -66,6 +66,27 @@ fn inspect_export_and_project_round_trip() {
     let clip_id = project.tracks[0].clips[0].id;
     let clip = project.clip_mut(clip_id).unwrap();
     clip.duration = 1_000_000;
+    let audio_clip_id = project.tracks[1].clips[0].id;
+    project.clip_mut(audio_clip_id).unwrap().duration = 1_000_000;
+    let second_audio_id = project.next_clip_id;
+    project.next_clip_id += 1;
+    project.tracks.push(Track {
+        kind: TrackKind::Audio,
+        name: "Audio 2".into(),
+        clips: vec![Clip {
+            id: second_audio_id,
+            media_path: input.clone(),
+            track: 2,
+            timeline_start: 0,
+            source_in: 0,
+            duration: 1_000_000,
+            name: "Second audio clip".into(),
+            volume: 0.5,
+            muted: false,
+            brightness: 0.0,
+            contrast: 1.0,
+        }],
+    });
     let project_path = directory.path().join("test.rustcut");
     project.save(&project_path).unwrap();
     let loaded = Project::load(&project_path).unwrap();
@@ -210,4 +231,144 @@ fn export_rejects_network_media_paths() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("network media URLs"));
+}
+
+#[test]
+fn export_preserves_video_gaps_and_rejects_overlaps() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("silent.mp4");
+    let input_arg = input.to_string_lossy().into_owned();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=160x120:rate=24:duration=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        &input_arg,
+    ]);
+
+    let media = inspect(&input).unwrap();
+    assert!(!media.has_audio);
+    let mut project = Project::default();
+    project.media.push(media.clone());
+    project.add_media_clip(&media);
+    project.add_media_clip(&media);
+    project.tracks[0].clips[1].timeline_start = 2_000_000;
+
+    let output = directory.path().join("gapped.mp4");
+    std::fs::write(&output, b"previous export").unwrap();
+    export_project(
+        &project,
+        &output,
+        &ExportOptions {
+            width: 160,
+            height: 120,
+            fps: 24,
+            crf: 24,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap();
+
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let duration = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse::<f64>()
+        .unwrap();
+    assert!((2.9..=3.1).contains(&duration), "duration was {duration}s");
+
+    let gap_frame = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", "1.5", "-i"])
+        .arg(&output)
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    assert!(gap_frame.status.success());
+    assert!(!gap_frame.stdout.is_empty());
+    assert!(
+        gap_frame.stdout.iter().all(|value| *value <= 4),
+        "timeline gap frame was not black"
+    );
+
+    project.tracks[0].clips[1].timeline_start = 500_000;
+    let error = export_project(
+        &project,
+        &directory.path().join("overlap.mp4"),
+        &ExportOptions {
+            width: 160,
+            height: 120,
+            fps: 24,
+            crf: 24,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("overlapping video clips"));
+
+    let mut second_video_track = project.clone();
+    let mut extra_clip = second_video_track.tracks[0].clips[0].clone();
+    extra_clip.id = 99;
+    extra_clip.track = second_video_track.tracks.len();
+    second_video_track.tracks.push(Track {
+        kind: TrackKind::Video,
+        name: "Video 2".into(),
+        clips: vec![extra_clip],
+    });
+    let error = export_project(
+        &second_video_track,
+        &directory.path().join("multiple-video-tracks.mp4"),
+        &ExportOptions {
+            width: 160,
+            height: 120,
+            fps: 24,
+            crf: 24,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("one video track"));
+
+    project.tracks[0].clips[1].timeline_start = 2_000_000;
+    let existing_output = directory.path().join("existing.unknownformat");
+    std::fs::write(&existing_output, b"previous export").unwrap();
+    let error = export_project(
+        &project,
+        &existing_output,
+        &ExportOptions {
+            width: 160,
+            height: 120,
+            fps: 24,
+            crf: 24,
+        },
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("ffmpeg export failed"));
+    assert_eq!(std::fs::read(&existing_output).unwrap(), b"previous export");
+    assert!(!std::fs::read_dir(directory.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".rustcut-export-")));
 }

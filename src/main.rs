@@ -8,6 +8,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
+#[derive(Clone, Copy)]
+enum TimelineDragMode {
+    Move,
+    TrimLeft,
+    TrimRight,
+}
+
+#[derive(Clone, Copy)]
+struct TimelineDrag {
+    clip_id: u64,
+    mode: TimelineDragMode,
+    pointer_start_x: f32,
+    pixels_per_tick: f64,
+    timeline_start: Tick,
+    duration: Tick,
+}
+
 struct RustCut {
     project: Project,
     history: History,
@@ -20,6 +37,7 @@ struct RustCut {
     last_ui_update: Instant,
     last_decode_request: Tick,
     selected_clip: Option<u64>,
+    timeline_drag: Option<TimelineDrag>,
     zoom: f64,
     status: String,
     export_open: bool,
@@ -45,6 +63,7 @@ impl Default for RustCut {
             last_ui_update: Instant::now(),
             last_decode_request: Tick::MAX,
             selected_clip: None,
+            timeline_drag: None,
             zoom: 1.0,
             status: "Ready".into(),
             export_open: false,
@@ -488,16 +507,11 @@ impl eframe::App for RustCut {
                 let painter = ui.painter();
                 painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(24, 24, 28));
                 let duration = self.project.duration().max(10 * TICK);
-                let pixels_per_tick = rect.width() as f64 * self.zoom / duration as f64;
-
-                if response.clicked() {
-                    if let Some(position) = response.interact_pointer_pos() {
-                        let tick =
-                            ((position.x - rect.left()) as f64 / pixels_per_tick).round() as Tick;
-                        self.playhead = self.project.snap(tick.clamp(0, duration));
-                        self.request_preview();
-                    }
-                }
+                let pixels_per_tick =
+                    (rect.width() as f64 * self.zoom / duration as f64).max(0.001);
+                let mut clicked_clip = false;
+                let mut started_drag = None;
+                let mut dragged_pointer = None;
 
                 let track_height = (rect.height() - 20.0) / self.project.tracks.len().max(1) as f32;
                 for (track_index, track) in self.project.tracks.iter().enumerate() {
@@ -543,18 +557,100 @@ impl eframe::App for RustCut {
                             egui::FontId::proportional(12.0),
                             egui::Color32::WHITE,
                         );
-                        if let Some(pointer) = response.interact_pointer_pos() {
-                            if response.drag_started() && clip_rect.contains(pointer) {
-                                self.selected_clip = Some(clip.id);
-                            }
-                        }
-                        if clip_rect.contains(ctx.pointer_interact_pos().unwrap_or_default())
-                            && ctx.input(|input| input.pointer.primary_clicked())
-                        {
+                        let handle_color = egui::Color32::from_rgb(205, 215, 235);
+                        painter.line_segment(
+                            [
+                                egui::pos2(clip_rect.left() + 3.0, clip_rect.center().y - 5.0),
+                                egui::pos2(clip_rect.left() + 3.0, clip_rect.center().y + 5.0),
+                            ],
+                            egui::Stroke::new(2.0_f32, handle_color),
+                        );
+                        painter.line_segment(
+                            [
+                                egui::pos2(clip_rect.right() - 3.0, clip_rect.center().y - 5.0),
+                                egui::pos2(clip_rect.right() - 3.0, clip_rect.center().y + 5.0),
+                            ],
+                            egui::Stroke::new(2.0_f32, handle_color),
+                        );
+                        let clip_response = ui
+                            .interact(
+                                clip_rect,
+                                egui::Id::new(("timeline_clip", clip.id)),
+                                egui::Sense::click_and_drag(),
+                            )
+                            .on_hover_text("Drag the clip to move it; drag an edge to trim");
+                        if clip_response.clicked() {
+                            clicked_clip = true;
                             self.selected_clip = Some(clip.id);
                             self.playhead = clip.timeline_start;
                         }
+                        if clip_response.drag_started() {
+                            if let Some(pointer) = clip_response.interact_pointer_pos() {
+                                let edge_width = clip_rect.width().min(12.0);
+                                let mode = if pointer.x <= clip_rect.left() + edge_width {
+                                    TimelineDragMode::TrimLeft
+                                } else if pointer.x >= clip_rect.right() - edge_width {
+                                    TimelineDragMode::TrimRight
+                                } else {
+                                    TimelineDragMode::Move
+                                };
+                                started_drag = Some(TimelineDrag {
+                                    clip_id: clip.id,
+                                    mode,
+                                    pointer_start_x: pointer.x,
+                                    pixels_per_tick,
+                                    timeline_start: clip.timeline_start,
+                                    duration: clip.duration,
+                                });
+                            }
+                        }
+                        if clip_response.dragged() {
+                            dragged_pointer = clip_response.interact_pointer_pos();
+                        }
                     }
+                }
+                if response.clicked() && !clicked_clip {
+                    if let Some(position) = response.interact_pointer_pos() {
+                        let tick =
+                            ((position.x - rect.left()) as f64 / pixels_per_tick).round() as Tick;
+                        self.playhead = self.project.snap(tick.clamp(0, duration));
+                        self.request_preview();
+                    }
+                }
+                if let Some(drag) = started_drag {
+                    self.selected_clip = Some(drag.clip_id);
+                    self.history.push(&self.project);
+                    self.timeline_drag = Some(drag);
+                }
+                if let (Some(drag), Some(pointer)) = (self.timeline_drag, dragged_pointer) {
+                    let delta = ((pointer.x - drag.pointer_start_x) as f64 / drag.pixels_per_tick)
+                        .round() as Tick;
+                    let changed = match drag.mode {
+                        TimelineDragMode::Move => self
+                            .project
+                            .move_clip(drag.clip_id, drag.timeline_start.saturating_add(delta)),
+                        TimelineDragMode::TrimLeft => self.project.trim_clip_left(
+                            drag.clip_id,
+                            drag.timeline_start.saturating_add(delta),
+                        ),
+                        TimelineDragMode::TrimRight => self.project.trim_clip_right(
+                            drag.clip_id,
+                            drag.timeline_start
+                                .saturating_add(drag.duration)
+                                .saturating_add(delta),
+                        ),
+                    };
+                    if changed {
+                        self.status = match drag.mode {
+                            TimelineDragMode::Move => "Moved clip".into(),
+                            TimelineDragMode::TrimLeft | TimelineDragMode::TrimRight => {
+                                "Trimmed clip".into()
+                            }
+                        };
+                    }
+                }
+                if ctx.input(|input| input.pointer.any_released()) {
+                    self.timeline_drag = None;
                 }
                 let play_x = rect.left() + (self.playhead as f64 * pixels_per_tick) as f32;
                 painter.line_segment(

@@ -13,4 +13,19 @@
 - Fixed network media access, source-output and project-save aliasing, undrained FFmpeg stderr, unbounded/stale preview queues, synchronous UI-thread ingest, and non-atomic project saves.
 - The final independent security review failed after five retries due to model-endpoint DNS failure; an independent QA result was not returned. The orchestrator directly reviewed changed paths and ran workspace tests, but these do not replace independent reviews.
 - Focused source-identity tests cover symlink/hard-link detection and project-save refusal. All latest quality gates passed: format, all-target check, clippy, 15 unit tests, 2 multimedia integration tests, release build, and `scripts/build_release.sh`. The 15-task graph validates as acyclic.
-- Remaining core gates include audio playback, interactive move/trim editing, timeline-aware multitrack export, cancellation cleanup tests, and verified installation.
+- Remaining core gaps include audio playback, manual move/trim gesture verification, effects/subtitles, cancellation cleanup tests, and verified installation.
+
+## 2026-12-01 — Timeline move and trim
+
+- Added deterministic same-track clip movement and left/right trimming with source-time preservation, nonnegative positions, positive durations, and overflow/range checks.
+- Wired clip-body drags to move and edge drags to trim; drag operations add an undo snapshot and provide visible edge handles/tooltips.
+- Added model tests for bounds, source timing, and undo/redo. Full format/check/clippy/test/release gates passed: 18 unit and 2 multimedia integration tests.
+- A 4-second release GUI startup smoke remained alive until expected timeout; interactive pointer gestures were not manually automated. Timeline task remains in REVIEW pending GUI gesture verification.
+
+## 2026-12-01 — Timeline-aware export
+
+- Export now orders clips on the primary video track by timeline position, renders gaps as black, and rejects overlaps, additional video tracks, and subtitle tracks rather than silently flattening them.
+- Active audio clips from multiple audio tracks are trimmed, offset to their timeline positions, volume-adjusted/muted, and mixed into AAC output.
+- Exports now encode to a unique same-directory temporary file and atomically replace the destination only after FFmpeg succeeds; failure tests preserve an existing output and verify temporary cleanup.
+- Synthetic multimedia tests verify a three-second output with a black gap frame, explicit overlap/multiple-video-track rejection, and audio mixing/stream decode.
+- Full format/check/clippy/test/release gates pass: 18 unit and 3 multimedia integration tests. Effects, subtitles, and audio-only export remain unsupported.

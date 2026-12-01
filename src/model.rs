@@ -191,6 +191,111 @@ impl Project {
         false
     }
 
+    pub fn move_clip(&mut self, clip_id: u64, timeline_start: Tick) -> bool {
+        if timeline_start < 0 {
+            return false;
+        }
+        let Some(original) = self
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == clip_id)
+            .cloned()
+        else {
+            return false;
+        };
+        if original.duration <= 0 || timeline_start.checked_add(original.duration).is_none() {
+            return false;
+        }
+        let Some(clip) = self.clip_mut(clip_id) else {
+            return false;
+        };
+        if clip.timeline_start == timeline_start {
+            return false;
+        }
+        clip.timeline_start = timeline_start;
+        true
+    }
+
+    pub fn trim_clip_left(&mut self, clip_id: u64, timeline_start: Tick) -> bool {
+        let Some(original) = self
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == clip_id)
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(delta) = timeline_start.checked_sub(original.timeline_start) else {
+            return false;
+        };
+        let Some(source_in) = original.source_in.checked_add(delta) else {
+            return false;
+        };
+        let Some(duration) = original.duration.checked_sub(delta) else {
+            return false;
+        };
+        if timeline_start < 0
+            || source_in < 0
+            || duration <= 0
+            || source_in.checked_add(duration).is_none()
+            || timeline_start.checked_add(duration).is_none()
+        {
+            return false;
+        }
+
+        let Some(clip) = self.clip_mut(clip_id) else {
+            return false;
+        };
+        clip.timeline_start = timeline_start;
+        clip.source_in = source_in;
+        clip.duration = duration;
+        true
+    }
+
+    pub fn trim_clip_right(&mut self, clip_id: u64, timeline_end: Tick) -> bool {
+        let Some(original) = self
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == clip_id)
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(duration) = timeline_end.checked_sub(original.timeline_start) else {
+            return false;
+        };
+        let Some(source_end) = original.source_in.checked_add(duration) else {
+            return false;
+        };
+        let Some(original_source_end) = original.source_in.checked_add(original.duration) else {
+            return false;
+        };
+        if duration <= 0 || original.source_in < 0 {
+            return false;
+        }
+        let source_duration = self
+            .media
+            .iter()
+            .find(|media| media.path == original.media_path)
+            .map(|media| media.duration_us)
+            .filter(|duration| *duration > 0);
+        if source_duration
+            .map(|source_duration| source_end > source_duration)
+            .unwrap_or(source_end > original_source_end)
+        {
+            return false;
+        }
+
+        let Some(clip) = self.clip_mut(clip_id) else {
+            return false;
+        };
+        clip.duration = duration;
+        true
+    }
+
     pub fn delete_clip(&mut self, clip_id: u64) {
         for track in &mut self.tracks {
             track.clips.retain(|c| c.id != clip_id);
@@ -349,6 +454,90 @@ mod tests {
         assert_eq!(project.tracks[0].clips[0].duration, 4 * TICK);
         assert_eq!(project.tracks[0].clips[1].source_in, 4 * TICK);
         assert_eq!(project.tracks[0].clips[1].timeline_start, 4 * TICK);
+    }
+
+    fn project_with_video_clip() -> Project {
+        let mut project = Project::default();
+        let media = MediaInfo {
+            path: "test.mp4".into(),
+            name: "test.mp4".into(),
+            duration_us: 10 * TICK,
+            width: 1920,
+            height: 1080,
+            frame_rate: Some(Rational {
+                numerator: 30,
+                denominator: 1,
+            }),
+            has_audio: false,
+            thumbnail: None,
+        };
+        project.media.push(media.clone());
+        project.add_media_clip(&media);
+        project
+    }
+
+    #[test]
+    fn move_clip_preserves_source_range_and_rejects_negative_positions() {
+        let mut project = project_with_video_clip();
+        let clip_id = project.tracks[0].clips[0].id;
+
+        assert!(project.move_clip(clip_id, 3 * TICK));
+        assert_eq!(project.tracks[0].clips[0].timeline_start, 3 * TICK);
+        assert_eq!(project.tracks[0].clips[0].source_in, 0);
+        assert_eq!(project.tracks[0].clips[0].duration, 10 * TICK);
+        assert!(!project.move_clip(clip_id, -TICK));
+        assert!(!project.move_clip(clip_id, Tick::MAX));
+    }
+
+    #[test]
+    fn trims_preserve_source_timing_and_enforce_valid_ranges() {
+        let mut project = project_with_video_clip();
+        let clip_id = project.tracks[0].clips[0].id;
+
+        assert!(project.trim_clip_left(clip_id, 2 * TICK));
+        let clip = &project.tracks[0].clips[0];
+        assert_eq!(clip.timeline_start, 2 * TICK);
+        assert_eq!(clip.source_in, 2 * TICK);
+        assert_eq!(clip.duration, 8 * TICK);
+        assert_eq!(clip.timeline_end(), 10 * TICK);
+
+        assert!(project.trim_clip_right(clip_id, 7 * TICK));
+        let clip = &project.tracks[0].clips[0];
+        assert_eq!(clip.source_in, 2 * TICK);
+        assert_eq!(clip.duration, 5 * TICK);
+        assert_eq!(clip.source_end(), 7 * TICK);
+
+        let original = project.tracks[0].clips[0].clone();
+        assert!(!project.trim_clip_left(clip_id, -TICK));
+        assert!(!project.trim_clip_right(clip_id, 13 * TICK));
+        assert_eq!(
+            project.tracks[0].clips[0].timeline_start,
+            original.timeline_start
+        );
+        assert_eq!(project.tracks[0].clips[0].source_in, original.source_in);
+        assert_eq!(project.tracks[0].clips[0].duration, original.duration);
+    }
+
+    #[test]
+    fn move_and_trim_round_trip_through_undo_redo() {
+        let mut project = project_with_video_clip();
+        let clip_id = project.tracks[0].clips[0].id;
+        let mut history = History::default();
+
+        history.push(&project);
+        assert!(project.move_clip(clip_id, TICK));
+        assert!(history.undo(&mut project));
+        assert_eq!(project.tracks[0].clips[0].timeline_start, 0);
+
+        assert!(history.redo(&mut project));
+        assert_eq!(project.tracks[0].clips[0].timeline_start, TICK);
+
+        history.push(&project);
+        assert!(project.trim_clip_right(clip_id, 4 * TICK));
+        assert!(history.undo(&mut project));
+        assert_eq!(project.tracks[0].clips[0].duration, 10 * TICK);
+        assert!(history.redo(&mut project));
+        assert_eq!(project.tracks[0].clips[0].duration, 3 * TICK);
     }
 
     #[test]
