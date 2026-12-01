@@ -1,4 +1,4 @@
-use rustcut::export::{export_project, ExportOptions};
+use rustcut::export::{export_audio_project, export_project, ExportOptions};
 use rustcut::media::{inspect, MediaImporter};
 use rustcut::model::{Clip, Project, Track, TrackKind};
 use rustcut::preview::{PreviewDecoder, PreviewFrame};
@@ -62,6 +62,38 @@ fn first_rgb_frame(path: &Path) -> Vec<u8> {
         .unwrap();
     assert!(output.status.success());
     output.stdout
+}
+
+fn audio_rms(path: &Path, start: &str) -> f64 {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", start, "-t", "0.1", "-i"])
+        .arg(path)
+        .args([
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let (chunks, remainder) = output.stdout.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    let samples: Vec<i16> = chunks
+        .iter()
+        .map(|bytes| i16::from_le_bytes(*bytes))
+        .collect();
+    (samples
+        .iter()
+        .map(|sample| f64::from(*sample).powi(2))
+        .sum::<f64>()
+        / samples.len() as f64)
+        .sqrt()
 }
 
 #[test]
@@ -134,7 +166,7 @@ fn inspect_export_and_project_round_trip() {
     clip.duration = 1_000_000;
     clip.brightness = 0.25;
     let audio_clip_id = project.tracks[1].clips[0].id;
-    project.clip_mut(audio_clip_id).unwrap().duration = 1_000_000;
+    project.clip_mut(audio_clip_id).unwrap().duration = 500_000;
     let second_audio_id = project.next_clip_id;
     project.next_clip_id += 1;
     project.tracks.push(Track {
@@ -144,9 +176,9 @@ fn inspect_export_and_project_round_trip() {
             id: second_audio_id,
             media_path: input.clone(),
             track: 2,
-            timeline_start: 0,
+            timeline_start: 500_000,
             source_in: 0,
-            duration: 1_000_000,
+            duration: 500_000,
             name: "Second audio clip".into(),
             volume: 0.5,
             muted: false,
@@ -217,6 +249,8 @@ fn inspect_export_and_project_round_trip() {
         |_| {},
     )
     .unwrap();
+    assert!(audio_rms(&output, "0.2") > 100.0);
+    assert!(audio_rms(&output, "0.7") > 100.0);
     let source_frame = first_rgb_frame(&input);
     let exported_frame = first_rgb_frame(&output);
     assert!(
@@ -327,6 +361,115 @@ fn export_rejects_network_media_paths() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("network media URLs"));
+}
+
+#[test]
+fn audio_only_export_mixes_timeline_audio_to_wav() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("tone.wav");
+    let input_arg = input.to_string_lossy().into_owned();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-c:a",
+        "pcm_s16le",
+        &input_arg,
+    ]);
+
+    let media = inspect(&input).unwrap();
+    assert!(media.has_audio);
+    let mut project = Project::default();
+    project.media.push(media.clone());
+    project.add_media_clip(&media);
+    let first = &mut project.tracks[1].clips[0];
+    first.duration = 1_000_000;
+    first.volume = 0.5;
+    let mut second = first.clone();
+    second.id = project.next_clip_id;
+    project.next_clip_id += 1;
+    second.track = 2;
+    second.timeline_start = 500_000;
+    second.volume = 1.0;
+    project.tracks.push(Track {
+        kind: TrackKind::Audio,
+        name: "Audio 2".into(),
+        clips: vec![second],
+    });
+
+    let output = directory.path().join("audio-only.wav");
+    let source_before_export = std::fs::read(&input).unwrap();
+    export_audio_project(&project, &output, Arc::new(AtomicBool::new(false)), |_| {}).unwrap();
+    assert_eq!(std::fs::read(&input).unwrap(), source_before_export);
+
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:stream=codec_type,codec_name,sample_rate",
+            "-of",
+            "json",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let streams = json["streams"].as_array().unwrap();
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0]["codec_type"], "audio");
+    assert_eq!(streams[0]["codec_name"], "pcm_s16le");
+    assert_eq!(streams[0]["sample_rate"], "48000");
+    let duration = json["format"]["duration"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!(
+        (1.45..=1.55).contains(&duration),
+        "duration was {duration}s"
+    );
+    for start in ["0.2", "0.7", "1.2"] {
+        let rms = audio_rms(&output, start);
+        assert!(
+            rms > 100.0,
+            "audio at {start}s was unexpectedly silent: {rms}"
+        );
+    }
+    let output_before_failure = std::fs::read(&output).unwrap();
+    let mut invalid_project = project.clone();
+    invalid_project.tracks[1].clips[0].volume = 3.0;
+    assert!(export_audio_project(
+        &invalid_project,
+        &output,
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .is_err());
+    assert_eq!(std::fs::read(&output).unwrap(), output_before_failure);
+    let error = export_audio_project(&project, &output, Arc::new(AtomicBool::new(true)), |_| {})
+        .unwrap_err();
+    assert!(error.to_string().contains("export cancelled"));
+    assert_eq!(std::fs::read(&output).unwrap(), output_before_failure);
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
+
+    let mut all_muted_project = project.clone();
+    for track in &mut all_muted_project.tracks {
+        for clip in &mut track.clips {
+            clip.muted = true;
+        }
+    }
+    let error = export_audio_project(
+        &all_muted_project,
+        &output,
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("no unmuted audio clips"));
+    assert_eq!(std::fs::read(&output).unwrap(), output_before_failure);
 }
 
 #[test]

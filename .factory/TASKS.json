@@ -239,6 +239,20 @@
       "evidence": ["Shared validated eq filter applies clip brightness/contrast in FFmpeg preview and export; identity values skip the filter; synthetic grayscale ramp tests verify brightness and contrast in both paths; all workspace gates pass."],
       "retry_count": 0,
       "blocker": null
+    },
+    {
+      "id": "audio-only-export",
+      "description": "Add WAV audio-only export for active timeline audio clips with offsets, mixing, volume, cancellation, progress, and atomic output.",
+      "priority": "P1",
+      "owner": "export-engineer",
+      "dependencies": ["timeline-aware-export"],
+      "owned_files": ["src/export.rs", "src/main.rs", "tests/multimedia.rs", "README.md", "LIMITATIONS.md"],
+      "acceptance_criteria": ["Audio-only projects export without video clips", "Multiple audio clips retain timeline offsets and volume/mute semantics", "WAV stream and duration are verified; failures preserve destinations"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Export dialog selects MP4 or WAV; audio-only WAV uses the shared timeline mixer and sample-delay filters at 48 kHz. Synthetic tests verify multi-track offsets at early/middle/tail positions, PCM stream/rate/duration, all-muted rejection, source preservation, existing-destination preservation, and cancelled-temp cleanup; full workspace gates pass."],
+      "retry_count": 2,
+      "blocker": null
     }
   ]
 }

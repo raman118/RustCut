@@ -1,6 +1,6 @@
 RustCut verification history — 2026-12-01
 
-Latest color-adjustment quality gates:
+Latest audio-export quality gates:
 cargo fmt --all -- --check
 exit: 0
 
@@ -12,11 +12,17 @@ exit: 0
 
 cargo test --workspace
 exit: 0
-28 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
+28 library unit tests passed; 4 multimedia integration tests passed; 0 failed.
 
 cargo build --release
 exit: 0
 release binary: target/release/rustcut
+
+Audio-export evidence:
+WAV output contains one 48 kHz PCM audio stream at the expected timeline duration
+synthetic audio is present before, during, and after overlapping clip offsets; MP4 delayed audio is also present
+muted-only, invalid and pre-cancelled exports fail visibly while preserving existing output files
+source media remains byte-identical after export
 
 Color-adjustment evidence:
 synthetic grayscale ramp verifies brightness and contrast affect preview and export pixels

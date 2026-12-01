@@ -1,6 +1,6 @@
 use eframe::egui;
 use rustcut::audio::AudioPlayer;
-use rustcut::export::{export_project, ExportOptions};
+use rustcut::export::{export_audio_project, export_project, ExportFormat, ExportOptions};
 use rustcut::media::MediaImporter;
 use rustcut::model::{History, MediaInfo, Project, Tick, TrackKind, TICK};
 use rustcut::preview::{PreviewDecoder, PreviewFrame};
@@ -44,6 +44,7 @@ struct RustCut {
     status: String,
     export_open: bool,
     export_options: ExportOptions,
+    export_format: ExportFormat,
     export_progress: f32,
     export_cancelled: Arc<AtomicBool>,
     export_result_rx: Option<mpsc::Receiver<Result<(), String>>>,
@@ -71,6 +72,7 @@ impl Default for RustCut {
             status: "Ready".into(),
             export_open: false,
             export_options: ExportOptions::default(),
+            export_format: ExportFormat::Mp4,
             export_progress: 0.0,
             export_cancelled: Arc::new(AtomicBool::new(false)),
             export_result_rx: None,
@@ -225,16 +227,20 @@ impl RustCut {
     }
 
     fn start_export(&mut self) {
-        let path = rfd::FileDialog::new()
-            .add_filter("MP4 video", &["mp4"])
-            .set_file_name("rustcut-export.mp4")
-            .save_file();
-        if path.is_none() {
+        let dialog = match self.export_format {
+            ExportFormat::Mp4 => rfd::FileDialog::new()
+                .add_filter("MP4 video", &["mp4"])
+                .set_file_name("rustcut-export.mp4"),
+            ExportFormat::Wav => rfd::FileDialog::new()
+                .add_filter("WAV audio", &["wav"])
+                .set_file_name("rustcut-audio.wav"),
+        };
+        let Some(path) = dialog.save_file() else {
             return;
-        }
-        let path = path.expect("checked above");
+        };
         let project = self.project.clone();
         let options = self.export_options.clone();
+        let format = self.export_format;
         let cancelled = Arc::new(AtomicBool::new(false));
         self.export_cancelled = cancelled.clone();
         let (tx, rx) = mpsc::channel();
@@ -244,9 +250,13 @@ impl RustCut {
         self.export_busy = true;
         self.export_progress = 0.0;
         std::thread::spawn(move || {
-            let result = export_project(&project, &path, &options, cancelled, move |progress| {
+            let progress = move |progress| {
                 let _ = progress_tx.send(progress);
-            });
+            };
+            let result = match format {
+                ExportFormat::Mp4 => export_project(&project, &path, &options, cancelled, progress),
+                ExportFormat::Wav => export_audio_project(&project, &path, cancelled, progress),
+            };
             let _ = tx.send(result.map_err(|error| format!("{error:#}")));
         });
     }
@@ -373,7 +383,7 @@ impl eframe::App for RustCut {
                     if ui.button("Save project").clicked() {
                         self.save_project();
                     }
-                    if ui.button("Export MP4").clicked() {
+                    if ui.button("Export").clicked() {
                         self.export_open = true;
                     }
                 });
@@ -691,32 +701,53 @@ impl eframe::App for RustCut {
             });
 
         if self.export_open {
-            egui::Window::new("Export MP4")
+            egui::Window::new("Export")
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label("Output");
-                    ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("export_format")
+                        .selected_text(match self.export_format {
+                            ExportFormat::Mp4 => "MP4 video",
+                            ExportFormat::Wav => "WAV audio",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.export_format,
+                                ExportFormat::Mp4,
+                                "MP4 video",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_format,
+                                ExportFormat::Wav,
+                                "WAV audio",
+                            );
+                        });
+                    if self.export_format == ExportFormat::Mp4 {
+                        ui.label("Video output");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.export_options.width)
+                                    .range(320..=7680)
+                                    .prefix("W "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.export_options.height)
+                                    .range(240..=4320)
+                                    .prefix("H "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.export_options.fps)
+                                    .range(1..=120)
+                                    .prefix("fps "),
+                            );
+                        });
                         ui.add(
-                            egui::DragValue::new(&mut self.export_options.width)
-                                .range(320..=7680)
-                                .prefix("W "),
+                            egui::Slider::new(&mut self.export_options.crf, 10..=32)
+                                .text("Quality (CRF)"),
                         );
-                        ui.add(
-                            egui::DragValue::new(&mut self.export_options.height)
-                                .range(240..=4320)
-                                .prefix("H "),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut self.export_options.fps)
-                                .range(1..=120)
-                                .prefix("fps "),
-                        );
-                    });
-                    ui.add(
-                        egui::Slider::new(&mut self.export_options.crf, 10..=32)
-                            .text("Quality (CRF)"),
-                    );
+                    } else {
+                        ui.label("48 kHz, 16-bit PCM audio");
+                    }
                     if self.export_busy {
                         ui.add(egui::ProgressBar::new(self.export_progress).animate(true));
                         if ui.button("Cancel").clicked() {

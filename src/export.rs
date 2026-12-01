@@ -12,6 +12,13 @@ use std::sync::Arc;
 
 static EXPORT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportFormat {
+    #[default]
+    Mp4,
+    Wav,
+}
+
 struct TemporaryOutput {
     path: PathBuf,
 }
@@ -265,28 +272,12 @@ pub fn export_project(
         video_labels.len()
     ));
 
-    for (index, clip) in active_audio_clips.iter().enumerate() {
-        let input_index = video_clips.len() + index;
-        let start = clip.source_in as f64 / 1_000_000.0;
-        let duration = clip.duration as f64 / 1_000_000.0;
-        let timeline_start = clip.timeline_start as f64 / 1_000_000.0;
-        let remaining = (timeline_duration - clip.timeline_start) as f64 / 1_000_000.0;
-        graph_parts.push(format!(
-            "[{input_index}:a]atrim=start={start:.6}:duration={duration:.6},asetpts=PTS-STARTPTS,volume={:.6},apad=whole_dur={remaining:.6},asetpts=PTS-STARTPTS+{timeline_start:.6}/TB[a{index}]",
-            clip.volume
-        ));
-    }
-
-    if !active_audio_clips.is_empty() {
-        let audio_inputs = (0..active_audio_clips.len())
-            .map(|index| format!("[a{index}]"))
-            .collect::<String>();
-        graph_parts.push(format!(
-            "{audio_inputs}amix=inputs={}:duration=longest:dropout_transition=0,atrim=duration={:.6}[aout]",
-            active_audio_clips.len(),
-            timeline_duration as f64 / 1_000_000.0
-        ));
-    }
+    append_audio_mix(
+        &mut graph_parts,
+        &active_audio_clips,
+        timeline_duration,
+        video_clips.len(),
+    );
 
     let filter = graph_parts.join(";");
     command.args(["-filter_complex", &filter]);
@@ -304,6 +295,134 @@ pub fn export_project(
         .arg(temporary_output.path());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
 
+    run_ffmpeg_export(&mut command, timeline_duration, &cancelled, &progress)?;
+    temporary_output.finalize(output)?;
+    progress(1.0);
+    Ok(())
+}
+
+pub fn export_audio_project(
+    project: &Project,
+    output: &Path,
+    cancelled: Arc<AtomicBool>,
+    progress: impl Fn(f32) + Send + 'static,
+) -> Result<()> {
+    if !output
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+    {
+        anyhow::bail!("audio-only export requires a .wav output path");
+    }
+
+    let audio_clips: Vec<&Clip> = project
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackKind::Audio)
+        .flat_map(|track| track.clips.iter())
+        .collect();
+    if audio_clips.is_empty() {
+        anyhow::bail!("timeline has no audio clips");
+    }
+    ensure_output_is_not_source(&audio_clips, output)?;
+    let active_audio_clips: Vec<&Clip> =
+        audio_clips.into_iter().filter(|clip| !clip.muted).collect();
+    if active_audio_clips.is_empty() {
+        anyhow::bail!("timeline has no unmuted audio clips");
+    }
+
+    let mut timeline_duration = 0;
+    for clip in &active_audio_clips {
+        let Some(end) = clip.timeline_start.checked_add(clip.duration) else {
+            anyhow::bail!("audio clip timeline range overflows");
+        };
+        let Some(source_end) = clip.source_in.checked_add(clip.duration) else {
+            anyhow::bail!("audio clip source range overflows");
+        };
+        if clip.timeline_start < 0
+            || clip.source_in < 0
+            || clip.duration <= 0
+            || !clip.volume.is_finite()
+            || !(0.0..=2.0).contains(&clip.volume)
+        {
+            anyhow::bail!("audio clip has an invalid timeline, source range, or volume");
+        }
+        let media = crate::media::inspect(&clip.media_path)?;
+        if !media.has_audio {
+            anyhow::bail!(
+                "audio clip has no audio stream: {}",
+                clip.media_path.display()
+            );
+        }
+        if media.duration_us > 0 && source_end > media.duration_us {
+            anyhow::bail!("audio clip exceeds source media duration");
+        }
+        timeline_duration = timeline_duration.max(end);
+    }
+    if timeline_duration <= 0 {
+        anyhow::bail!("audio timeline has no positive duration");
+    }
+
+    let temporary_output = TemporaryOutput::create(output)?;
+    let mut command = Command::new(ffmpeg_bin()?);
+    command.args(["-y", "-v", "error", "-nostdin", "-progress", "pipe:1"]);
+    for clip in &active_audio_clips {
+        command
+            .args(["-protocol_whitelist", "file", "-i"])
+            .arg(&clip.media_path);
+    }
+
+    let mut graph_parts = Vec::new();
+    append_audio_mix(&mut graph_parts, &active_audio_clips, timeline_duration, 0);
+    command
+        .args(["-filter_complex", &graph_parts.join(";")])
+        .args(["-map", "[aout]", "-c:a", "pcm_s16le", "-ar", "48000"])
+        .arg(temporary_output.path());
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    run_ffmpeg_export(&mut command, timeline_duration, &cancelled, &progress)?;
+    temporary_output.finalize(output)?;
+    progress(1.0);
+    Ok(())
+}
+
+fn append_audio_mix(
+    graph_parts: &mut Vec<String>,
+    clips: &[&Clip],
+    timeline_duration: i64,
+    input_offset: usize,
+) {
+    if clips.is_empty() {
+        return;
+    }
+    let timeline_duration_seconds = timeline_duration as f64 / 1_000_000.0;
+    for (index, clip) in clips.iter().enumerate() {
+        let input_index = input_offset + index;
+        let source_start = clip.source_in as f64 / 1_000_000.0;
+        let duration = clip.duration as f64 / 1_000_000.0;
+        let delay_samples = (i128::from(clip.timeline_start) * 48_000 + 500_000) / 1_000_000;
+        graph_parts.push(format!(
+            "[{input_index}:a]atrim=start={source_start:.6}:duration={duration:.6},asetpts=PTS-STARTPTS,volume={:.6},aresample=48000,adelay={delay_samples}S:all=1,apad=whole_dur={timeline_duration_seconds:.6},atrim=duration={timeline_duration_seconds:.6}[a{index}]",
+            clip.volume,
+        ));
+    }
+    let audio_inputs = (0..clips.len())
+        .map(|index| format!("[a{index}]"))
+        .collect::<String>();
+    graph_parts.push(format!(
+        "{audio_inputs}amix=inputs={}:duration=longest:dropout_transition=0,atrim=duration={timeline_duration_seconds:.6}[aout]",
+        clips.len()
+    ));
+}
+
+fn run_ffmpeg_export(
+    command: &mut Command,
+    timeline_duration: i64,
+    cancelled: &AtomicBool,
+    progress: &impl Fn(f32),
+) -> Result<()> {
+    if cancelled.load(Ordering::Relaxed) {
+        anyhow::bail!("export cancelled");
+    }
     let mut child = command.spawn().context("could not start ffmpeg export")?;
     let mut stdout = child
         .stdout
@@ -345,8 +464,6 @@ pub fn export_project(
         }
         anyhow::bail!("ffmpeg export failed: {detail}");
     }
-    temporary_output.finalize(output)?;
-    progress(1.0);
     Ok(())
 }
 

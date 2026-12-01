@@ -48,3 +48,10 @@
 - The existing clip inspector controls now use the same validated FFmpeg `eq` adjustment in preview and export; default values skip the filter, while invalid serialized values report errors.
 - A deterministic synthetic grayscale ramp verifies brightness changes both decoded preview and exported pixels, and contrast increases preview contrast.
 - Full format/check/clippy/test/release gates pass: 28 unit and 3 multimedia integration tests. Synthetic grayscale-ramp assertions verify brightness and contrast changes in both preview and exported pixels.
+
+## 2026-12-01 — Audio-only WAV export
+
+- Added WAV export selection to the existing export dialog; audio-only projects can render 48 kHz, 16-bit PCM without video clips.
+- Reused the timeline audio mixer for both WAV and MP4, replacing timestamp-only offsets with 48 kHz sample delays so clip audio remains present after timeline offsets.
+- Synthetic checks verify WAV stream/codec/sample rate/duration, audio at multiple timeline positions, MP4 delayed audio, source-media preservation, and failure preserving an existing WAV.
+- Full format/check/clippy/test/release gates pass: 28 unit and 4 multimedia integration tests. WAV and MP4 timelines both verify signal after clip offsets.

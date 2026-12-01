@@ -6,7 +6,7 @@
 - Media inspection/thumbnail work is asynchronous with a bounded 256-path pending queue; queue overflow reports skipped paths, but there is no detailed per-item progress indicator.
 - Audio playback uses at most 16 FFplay subprocesses and the UI playhead clock; it restarts on pause/resume, seeks, and clip changes. Multiple streams are mixed by the OS, so sample-accurate A/V synchronization and physical-device behavior remain unverified; seek/clip restarts may be audible.
 - Clip-body move and edge-trim handlers and model invariants are implemented, but interactive GUI gestures have not been manually or automatically verified.
-- Export supports one video track, renders timeline gaps as black, and mixes audio clips from multiple tracks with volume/mute. Overlapping video, additional video tracks, and subtitle tracks are rejected; audio-only export is not implemented.
+- MP4 export supports one video track, renders timeline gaps as black, and mixes audio clips from multiple tracks with volume/mute. Overlapping video, additional video tracks, and subtitle tracks are rejected. Audio-only output is 48 kHz, 16-bit PCM WAV.
 - Crop, resize, rotate, fades, transitions and subtitle burn-in are not implemented.
 - Lossless stream-copy trimming is not implemented; exports re-encode.
 - Relinking missing media is not implemented.
