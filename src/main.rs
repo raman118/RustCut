@@ -50,6 +50,7 @@ struct RustCut {
     export_result_rx: Option<mpsc::Receiver<Result<(), String>>>,
     export_progress_rx: Option<mpsc::Receiver<f32>>,
     export_busy: bool,
+    pending_property_history: Option<(Project, bool)>,
 }
 
 impl Default for RustCut {
@@ -78,6 +79,7 @@ impl Default for RustCut {
             export_result_rx: None,
             export_progress_rx: None,
             export_busy: false,
+            pending_property_history: None,
         }
     }
 }
@@ -461,14 +463,35 @@ impl eframe::App for RustCut {
             .show(ctx, |ui| {
                 ui.heading("Properties");
                 if let Some(id) = self.selected_clip {
+                    let mut property_before = None;
+                    let mut property_changed = false;
+                    let mut property_drag_started = false;
                     if let Some(clip) = self.project.clip_mut(id) {
+                        property_before = Some(clip.clone());
                         ui.label(format!("Clip: {}", clip.name));
-                        ui.add(egui::Slider::new(&mut clip.volume, 0.0..=2.0).text("Volume"));
-                        ui.checkbox(&mut clip.muted, "Mute");
-                        ui.add(
+                        let volume =
+                            ui.add(egui::Slider::new(&mut clip.volume, 0.0..=2.0).text("Volume"));
+                        let mute = ui.checkbox(&mut clip.muted, "Mute");
+                        let brightness = ui.add(
                             egui::Slider::new(&mut clip.brightness, -1.0..=1.0).text("Brightness"),
                         );
-                        ui.add(egui::Slider::new(&mut clip.contrast, 0.0..=2.0).text("Contrast"));
+                        let contrast = ui
+                            .add(egui::Slider::new(&mut clip.contrast, 0.0..=2.0).text("Contrast"));
+                        property_changed = [
+                            volume.changed(),
+                            mute.changed(),
+                            brightness.changed(),
+                            contrast.changed(),
+                        ]
+                        .into_iter()
+                        .any(|changed| changed);
+                        property_drag_started = [
+                            volume.drag_started(),
+                            brightness.drag_started(),
+                            contrast.drag_started(),
+                        ]
+                        .into_iter()
+                        .any(|started| started);
                         ui.horizontal(|ui| {
                             if ui.button("Split").clicked() {
                                 let before = self.project.clone();
@@ -504,6 +527,26 @@ impl eframe::App for RustCut {
                                 }
                             }
                         });
+                    }
+                    if let Some(before_clip) = property_before {
+                        if property_drag_started && self.pending_property_history.is_none() {
+                            let mut before_project = self.project.clone();
+                            if let Some(clip) = before_project.clip_mut(id) {
+                                *clip = before_clip.clone();
+                            }
+                            self.pending_property_history = Some((before_project, false));
+                        }
+                        if property_changed {
+                            if let Some((_, changed)) = &mut self.pending_property_history {
+                                *changed = true;
+                            } else {
+                                let mut before_project = self.project.clone();
+                                if let Some(clip) = before_project.clip_mut(id) {
+                                    *clip = before_clip;
+                                }
+                                self.history.push(&before_project);
+                            }
+                        }
                     }
                 } else {
                     ui.label("Select a clip");
@@ -715,6 +758,11 @@ impl eframe::App for RustCut {
                 }
                 if ctx.input(|input| input.pointer.any_released()) {
                     self.timeline_drag = None;
+                    if let Some((before_project, changed)) = self.pending_property_history.take() {
+                        if changed {
+                            self.history.push(&before_project);
+                        }
+                    }
                 }
                 let play_x = rect.left() + (self.playhead as f64 * pixels_per_tick) as f32;
                 painter.line_segment(

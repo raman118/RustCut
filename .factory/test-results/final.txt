@@ -1,5 +1,16 @@
 RustCut verification history — 2026-12-01
 
+Latest inspector property-undo quality gates:
+cargo fmt --all
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+all exited 0; 31 library unit tests and 4 multimedia integration tests passed.
+The new model test restores volume, mute, brightness, and contrast through undo/redo. GUI pointer interaction, including slider-drag coalescing, remains unautomated.
+release binary: target/release/rustcut
+
 Latest clip-editing quality gates:
 cargo fmt --all -- --check
 cargo check --workspace --all-targets

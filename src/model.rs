@@ -595,6 +595,33 @@ mod tests {
         assert_eq!(project.tracks[0].clips[1].id, duplicate_id);
     }
 
+    #[test]
+    fn clip_property_snapshots_restore_through_undo_and_redo() {
+        let mut project = project_with_video_clip();
+        let clip_id = project.tracks[0].clips[0].id;
+        let mut history = History::default();
+        history.push(&project);
+
+        let clip = project.clip_mut(clip_id).unwrap();
+        clip.volume = 0.5;
+        clip.muted = true;
+        clip.brightness = 0.3;
+        clip.contrast = 1.4;
+        assert!(history.undo(&mut project));
+        let clip = &project.tracks[0].clips[0];
+        assert_eq!(clip.volume, 1.0);
+        assert!(!clip.muted);
+        assert_eq!(clip.brightness, 0.0);
+        assert_eq!(clip.contrast, 1.0);
+
+        assert!(history.redo(&mut project));
+        let clip = &project.tracks[0].clips[0];
+        assert_eq!(clip.volume, 0.5);
+        assert!(clip.muted);
+        assert_eq!(clip.brightness, 0.3);
+        assert_eq!(clip.contrast, 1.4);
+    }
+
     fn project_with_video_clip() -> Project {
         let mut project = Project::default();
         let media = MediaInfo {

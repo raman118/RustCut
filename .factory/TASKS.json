@@ -281,6 +281,20 @@
       "evidence": ["Duplicate receives a unique ID, is inserted immediately after the source on the same track, and preserves timing/properties; UI action records an undo snapshot; unit tests verify undo/redo and full workspace gates pass."],
       "retry_count": 0,
       "blocker": null
+    },
+    {
+      "id": "property-undo",
+      "description": "Record inspector property changes in undo history and coalesce continuous slider drags.",
+      "priority": "P1",
+      "owner": "timeline-engineer",
+      "dependencies": ["repository-audit", "baseline-verification"],
+      "owned_files": ["src/main.rs", "src/model.rs"],
+      "acceptance_criteria": ["Volume, mute, brightness, and contrast changes can be undone/redone", "A continuous slider drag creates one history snapshot", "No-op UI frames do not create history entries"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Inspector volume, mute, brightness, and contrast changes push pre-edit snapshots; slider drags hold a single pre-drag snapshot and push it on pointer release only if changed. Model undo/redo coverage passes; full format/check/clippy/test/release gates pass. GUI interaction remains unautomated."],
+      "retry_count": 0,
+      "blocker": null
     }
   ]
 }

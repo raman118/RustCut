@@ -67,3 +67,9 @@
 - Added same-track clip duplication immediately after the source, preserving source timing, audio/video properties, and a unique project clip ID.
 - Added a clip-inspector action with undo history; model tests verify property preservation and undo/redo restoration.
 - Full format/check/clippy/test/release gates pass: 30 unit and 4 multimedia integration tests. GUI startup and pointer interaction still require separate verification.
+
+## 2026-12-01 — Inspector property undo
+
+- Inspector changes to volume, mute, brightness, and contrast now push the pre-edit project state into undo history. Continuous slider drags retain one pre-drag snapshot and commit it on pointer release only when a value changed; checkbox edits commit immediately.
+- Added model undo/redo coverage for all four properties and updated the evidence-backed undo/redo feature classification.
+- Full format/check/clippy/test/release gates pass: 31 unit and 4 multimedia integration tests; release binary is `target/release/rustcut`. GUI pointer interaction, including drag coalescing, remains unautomated.
