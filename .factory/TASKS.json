@@ -115,6 +115,20 @@
       "blocker": null
     },
     {
+      "id": "preview-cancellation",
+      "description": "Cancel active preview decodes on newer seeks or shutdown, reap FFmpeg, and surface decode errors.",
+      "priority": "P1",
+      "owner": "playback-engineer",
+      "dependencies": ["bounded-preview-queue"],
+      "owned_files": ["src/preview.rs", "src/main.rs", "tests/multimedia.rs"],
+      "acceptance_criteria": ["Outdated preview subprocesses are terminated and reaped", "Decode errors reach UI state", "Valid synthetic media produces a decoded frame"],
+      "test_commands": ["cargo test --workspace"],
+      "status": "VERIFIED",
+      "evidence": ["Generation changes and close trigger child termination; a process test verifies kill/reap; bounded stderr is drained; invalid-media errors are surfaced; synthetic MP4 frame decode, generation filtering, shutdown, and full workspace tests pass."],
+      "retry_count": 0,
+      "blocker": null
+    },
+    {
       "id": "async-media-ingestion",
       "description": "Move inspection and thumbnail work to one bounded worker and surface import failures without blocking egui.",
       "priority": "P1",

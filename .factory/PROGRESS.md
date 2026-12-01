@@ -13,7 +13,7 @@
 - Fixed network media access, source-output and project-save aliasing, undrained FFmpeg stderr, unbounded/stale preview queues, synchronous UI-thread ingest, and non-atomic project saves.
 - The final independent security review failed after five retries due to model-endpoint DNS failure; an independent QA result was not returned. The orchestrator directly reviewed changed paths and ran workspace tests, but these do not replace independent reviews.
 - Focused source-identity tests cover symlink/hard-link detection and project-save refusal. All latest quality gates passed: format, all-target check, clippy, 15 unit tests, 2 multimedia integration tests, release build, and `scripts/build_release.sh`. The 15-task graph validates as acyclic.
-- Remaining core gaps include audio playback, manual move/trim gesture verification, effects/subtitles, cancellation cleanup tests, and verified installation.
+- Remaining core gaps include manual move/trim gesture verification, effects/subtitles, instrumented verification of active preview cancellation, and verified installation.
 
 ## 2026-12-01 — Timeline move and trim
 
@@ -35,3 +35,10 @@
 - Added an FFplay-backed player driven by the UI playhead. It plays active audio clips across tracks, uses clip volume/mute, restarts on seeks and clip boundaries, stops on pause/resume, and cleans up child processes on close.
 - FFplay stderr is drained with a bounded 8 KiB tail; playback failures are surfaced in the timeline status.
 - Source-time mapping, a 16-process bound, and an actual FFplay player start/pause smoke using SDL's dummy audio device pass. Full format/check/clippy/test/release gates pass: 22 unit and 3 multimedia integration tests. Physical audio hardware and GUI A/V synchronization remain unverified; playback is process-based and may be audible during seeks.
+
+## 2026-12-01 — Preview cancellation and error reporting
+
+- Preview decoding now reads frames on a worker thread while monitoring its FFmpeg child, terminating and reaping stale decodes when a newer generation arrives or the decoder closes.
+- FFmpeg stderr is drained into a bounded tail, and invalid-media, startup, process, and frame-read failures are surfaced through the UI status.
+- Unit tests cover stale error rejection, cancellation invalidation, invalid-input reporting, and process termination/reaping; a synthetic MP4 integration test verifies a real preview frame. Full format/check/clippy/test/release gates pass: 26 unit and 3 multimedia integration tests.
+- Cancellation behavior is implemented for active children, but an instrumented slow-decode cancellation test and interactive GUI preview verification remain outstanding.

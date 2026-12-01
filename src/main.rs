@@ -37,7 +37,7 @@ struct RustCut {
     playhead: Tick,
     playing: bool,
     last_ui_update: Instant,
-    last_decode_request: Tick,
+    last_decode_request: Option<(std::path::PathBuf, Tick)>,
     selected_clip: Option<u64>,
     timeline_drag: Option<TimelineDrag>,
     zoom: f64,
@@ -64,7 +64,7 @@ impl Default for RustCut {
             playhead: 0,
             playing: false,
             last_ui_update: Instant::now(),
-            last_decode_request: Tick::MAX,
+            last_decode_request: None,
             selected_clip: None,
             timeline_drag: None,
             zoom: 1.0,
@@ -167,10 +167,20 @@ impl RustCut {
         if let Some(clip) = self.clip_at_playhead().cloned() {
             let relative = (self.playhead - clip.timeline_start).clamp(0, clip.duration);
             let source_tick = clip.source_in + relative;
-            if (source_tick - self.last_decode_request).abs() > 33_000 {
+            let should_request = self
+                .last_decode_request
+                .as_ref()
+                .is_none_or(|(path, tick)| {
+                    path != &clip.media_path || source_tick.abs_diff(*tick) > 33_000
+                });
+            if should_request {
                 self.decoder.request(&clip.media_path, source_tick);
-                self.last_decode_request = source_tick;
+                self.last_decode_request = Some((clip.media_path, source_tick));
             }
+        } else if self.last_decode_request.take().is_some() {
+            self.decoder.cancel();
+            self.texture = None;
+            self.frame = None;
         }
     }
 
@@ -332,6 +342,9 @@ impl eframe::App for RustCut {
             );
             self.texture = Some(ctx.load_texture("preview", image, egui::TextureOptions::LINEAR));
             self.frame = Some(frame);
+        }
+        if let Some(error) = self.decoder.try_error() {
+            self.status = format!("Preview failed: {error}");
         }
         self.request_preview();
         self.poll_export();

@@ -1,6 +1,7 @@
 use rustcut::export::{export_project, ExportOptions};
 use rustcut::media::{inspect, MediaImporter};
 use rustcut::model::{Clip, Project, Track, TrackKind};
+use rustcut::preview::PreviewDecoder;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -45,6 +46,26 @@ fn inspect_export_and_project_round_trip() {
     assert_eq!(media.height, 240);
     assert!(media.duration_us >= 1_900_000);
     assert!(media.has_audio);
+
+    let preview = PreviewDecoder::new();
+    preview.request(&input, 500_000);
+    let preview_deadline = Instant::now() + Duration::from_secs(5);
+    let frame = loop {
+        if let Some(frame) = preview.try_frame() {
+            break frame;
+        }
+        if let Some(error) = preview.try_error() {
+            panic!("preview decode failed: {error}");
+        }
+        assert!(
+            Instant::now() < preview_deadline,
+            "preview decode did not finish"
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!((frame.width, frame.height), (640, 360));
+    assert_eq!(frame.pixels.len(), 640 * 360 * 3);
+    assert!(frame.pixels.iter().any(|pixel| *pixel != 0));
 
     let mut importer = MediaImporter::new();
     assert_eq!(importer.enqueue([input.clone()]), (1, 0));

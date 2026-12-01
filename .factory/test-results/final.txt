@@ -1,4 +1,30 @@
-RustCut post-audit verification — 2026-12-01
+RustCut verification history — 2026-12-01
+
+Latest preview-cancellation quality gates:
+cargo fmt --all -- --check
+exit: 0
+
+cargo check --workspace --all-targets
+exit: 0
+
+cargo clippy --workspace --all-targets -- -D warnings
+exit: 0
+
+cargo test --workspace
+exit: 0
+26 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
+
+cargo build --release
+exit: 0
+release binary: target/release/rustcut
+
+Preview-specific evidence:
+synthetic MP4 produces a 640x360 decoded preview frame
+invalid media produces a UI-consumable error
+stale frames/errors are rejected; cancel clears pending state
+active child termination/reaping test passes
+active preview decodes are canceled on a new generation, leaving the clip, or shutdown
+slow-decode cancellation is not yet instrumented; interactive GUI preview is unverified.
 
 cargo fmt --all -- --check
 exit: 0
@@ -11,7 +37,7 @@ exit: 0
 
 cargo test --workspace
 exit: 0
-22 library unit tests passed; 3 multimedia integration tests passed; 0 failed.
+22 library unit tests passed; 3 multimedia integration tests passed; 0 failed at that milestone.
 
 cargo build --release
 exit: 0
@@ -19,7 +45,7 @@ release binary: target/release/rustcut
 
 ./scripts/build_release.sh
 exit: 0
-22 library unit tests passed; 3 multimedia integration tests passed; release build passed.
+22 library unit tests passed; 3 multimedia integration tests passed; release build passed at that milestone.
 
 The quality gates above were rerun after adding FFplay audio playback, atomic timeline-aware export, timeline move/trim behavior, and project-save source-media alias protection.
 
