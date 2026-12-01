@@ -1,0 +1,42 @@
+RustCut post-audit verification — 2026-12-01
+
+cargo fmt --all -- --check
+exit: 0
+
+cargo check --workspace --all-targets
+exit: 0
+
+cargo clippy --workspace --all-targets -- -D warnings
+exit: 0
+
+cargo test --workspace
+exit: 0
+15 library unit tests passed; 2 multimedia integration tests passed; 0 failed.
+
+cargo build --release
+exit: 0
+release binary: target/release/rustcut
+
+./scripts/build_release.sh
+exit: 0
+15 library unit tests passed; 2 multimedia integration tests passed; release build passed.
+
+The quality gates above were rerun after adding project-save source-media alias protection. The task registry was also validated: 15 unique IDs, all dependencies present, and no dependency cycles.
+
+Synthetic RustCut export facts asserted by tests/multimedia.rs:
+video: H.264, 320x240, 30/1 fps
+audio: AAC
+duration: 0.9-1.1 seconds
+FFmpeg decode: exit 0
+source bytes unchanged after rejected overwrite attempts and successful export
+
+GUI smoke:
+timeout 4s target/release/rustcut
+exit: 124 (expected timeout after the application remained alive for the full check)
+
+Hardware-only NVENC smoke:
+1-second synthetic 320x240/24 fps H.264 encoded with h264_nvenc; FFprobe and decode succeeded.
+This does not mean RustCut exposes hardware export; it currently uses libx264.
+
+Security scanners:
+cargo-audit unavailable; cargo-deny unavailable.

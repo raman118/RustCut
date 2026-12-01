@@ -1,8 +1,13 @@
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type Tick = i64;
 pub const TICK: Tick = 1_000_000;
+static SAVE_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum TrackKind {
@@ -199,9 +204,58 @@ impl Project {
             .find(|clip| clip.id == clip_id)
     }
 
-    pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
+    pub fn save(&self, path: &Path) -> Result<()> {
+        for source_path in self.media.iter().map(|media| &media.path).chain(
+            self.tracks
+                .iter()
+                .flat_map(|track| track.clips.iter().map(|clip| &clip.media_path)),
+        ) {
+            if crate::file_identity::same_existing_file(source_path, path)? {
+                anyhow::bail!("project path must not overwrite source media");
+            }
+        }
+
         let json = serde_json::to_vec_pretty(self)?;
-        std::fs::write(path, json)?;
+        let file_name = path
+            .file_name()
+            .context("project path must include a file name")?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut temporary_name = std::ffi::OsString::from(".");
+        temporary_name.push(file_name);
+        temporary_name.push(format!(
+            ".{}.{}.tmp",
+            std::process::id(),
+            SAVE_TEMP_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let temporary_path = parent.join(temporary_name);
+        let mut temporary_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+            .with_context(|| {
+                format!(
+                    "could not create temporary project file {}",
+                    temporary_path.display()
+                )
+            })?;
+
+        if let Err(error) = temporary_file
+            .write_all(&json)
+            .and_then(|()| temporary_file.sync_all())
+        {
+            drop(temporary_file);
+            let _ = std::fs::remove_file(&temporary_path);
+            return Err(error).context("could not write temporary project file");
+        }
+        drop(temporary_file);
+        if let Err(error) = std::fs::rename(&temporary_path, path) {
+            let _ = std::fs::remove_file(&temporary_path);
+            return Err(error)
+                .with_context(|| format!("could not save project to {}", path.display()));
+        }
         Ok(())
     }
 
@@ -302,9 +356,50 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("project.rustcut");
         let project = Project::default();
+        std::fs::write(&path, "previous project").unwrap();
         project.save(&path).unwrap();
         let loaded = Project::load(&path).unwrap();
         assert_eq!(loaded.version, 1);
         assert_eq!(loaded.tracks.len(), 2);
+    }
+
+    #[test]
+    fn failed_save_preserves_destination_and_cleans_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("project.rustcut");
+        std::fs::create_dir(&path).unwrap();
+
+        assert!(Project::default().save(&path).is_err());
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_save_rejects_source_media_aliases() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.mp4");
+        let alias = directory.path().join("source-alias.mp4");
+        std::fs::write(&source, b"original media").unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+
+        let mut project = Project::default();
+        project.media.push(MediaInfo {
+            path: source.clone(),
+            name: "source.mp4".into(),
+            duration_us: TICK,
+            width: 320,
+            height: 240,
+            frame_rate: None,
+            has_audio: false,
+            thumbnail: None,
+        });
+
+        let error = project.save(&alias).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("must not overwrite source media"));
+        assert_eq!(std::fs::read(&source).unwrap(), b"original media");
+        assert_eq!(std::fs::read(&alias).unwrap(), b"original media");
     }
 }

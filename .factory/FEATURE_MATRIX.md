@@ -1,0 +1,41 @@
+# Feature Matrix
+
+Classification is based on tests or observed behavior, not UI labels or function existence.
+
+| Feature | Status | Evidence / limitation |
+|---|---|---|
+| Rust native egui application startup | VERIFIED | `cargo build --release` passed; `target/release/rustcut` remained alive for a 4-second display smoke check. This did not test UI interaction. |
+| MP4 metadata inspection | VERIFIED | `tests/multimedia.rs` creates a synthetic 320x240 H.264/AAC MP4 and asserts dimensions, duration threshold, and audio presence. |
+| MP4 project save/load and one-clip export | VERIFIED | The multimedia test saves a trimmed clip, loads it, exports H.264/AAC, asserts H.264 320x240 at 30/1 fps plus AAC and 0.9-1.1 second duration via FFprobe, and decodes the output with FFmpeg. |
+| Timeline split source timing | VERIFIED | `model::tests::split_preserves_source_timing` checks the left duration, right source offset, and timeline position. |
+| Basic project save/load | VERIFIED | Model test checks round-trip; the multimedia test saves/loads a trimmed clip. Save uses a same-directory temporary file, fsync, and atomic rename; failure cleanup and refusal to overwrite imported source aliases are tested. Migration and crash recovery remain unimplemented. |
+| MP4 audio-stream detection | VERIFIED | Synthetic multimedia test asserts `has_audio`. |
+| MKV/MOV/WebM/AVI and common audio formats | IMPLEMENTED_UNVERIFIED | Extension allowlist and FFprobe-based path exist in `src/media.rs`; no per-format fixtures or tests. |
+| PNG/JPEG import and audio-only clip insertion | IMPLEMENTED_UNVERIFIED | Extension allowlist and zero-width media branch exist; no integration coverage. |
+| Drag-and-drop and file-dialog import | IMPLEMENTED_UNVERIFIED | Paths are queued through one background inspector with a bounded 256-path pending queue. Media importer unit/integration tests pass; no GUI interaction test. |
+| Background media inspection and bounded queue | VERIFIED | `MediaImporter` uses one worker and bounded request/result channels; tests cover queue limit and returned errors, and multimedia integration imports a valid synthetic MP4 through the worker. |
+| Metadata frame rate, duration, resolution edge cases | PARTIALLY_IMPLEMENTED | Basic metadata is parsed; only dimensions, coarse duration, and audio are asserted for one sample. Malformed/unknown-rate handling is untested. |
+| Thumbnail generation/display | IMPLEMENTED_UNVERIFIED | FFmpeg cache generation and UI decode exist; no test asserts a usable thumbnail. Thumbnail file read/decode and texture creation repeat during repaints. |
+| Media search, organization, duplicate handling, relinking | MISSING | No search/organization/relink flow; duplicate media path only avoids duplicate library rows while still adding clips. |
+| Timeline clip selection/scrubbing/split/delete | PARTIALLY_IMPLEMENTED | Model split/delete tests exist; UI has pointer selection/scrubbing/split/delete, but no GUI verification or full editing semantics. |
+| Clip move, edge trim, ripple delete, duplicate, multi-select | MISSING | No corresponding timeline interaction implementation. |
+| Multiple video/audio tracks | PARTIALLY_IMPLEMENTED | Project defaults to one video and one audio track and stores clips by track. No track-management UI; export ignores separate audio tracks and flattens video clips. |
+| Timeline gaps, overlaps, track mute/visibility/lock | MISSING | No supported editing behavior; exporter concatenates clips and does not honor timeline positions. |
+| Undo/redo | IMPLEMENTED_UNVERIFIED | Snapshot history methods and keyboard/menu actions exist; no undo/redo test, and several property edits do not push history. |
+| Preview frame decode | IMPLEMENTED_UNVERIFIED | FFmpeg worker exists; no end-to-end GUI preview test. Request and frame slots coalesce to one latest item, generation IDs discard stale frames, and idle workers wake/exit on close; unit tests cover these queue invariants. |
+| Playback, pause/resume, frame step, seek | PARTIALLY_IMPLEMENTED | UI clock/playhead and preview requests exist; no playback test, and preview is process-per-request rather than synchronized continuous playback. |
+| Audio playback and A/V synchronization | MISSING | No audio device/backend or playback clock integration. |
+| Volume, mute, brightness, contrast | PARTIALLY_IMPLEMENTED | UI/model controls exist, but `src/export.rs` does not apply these per-clip properties. |
+| Single-clip software MP4 export | VERIFIED | Synthetic export integration test succeeds and verifies video/audio stream presence. |
+| Multi-clip/timeline-aware export and mixing | PARTIALLY_IMPLEMENTED | Filter graph concatenates video track clips, optionally matching source audio; timeline positions, gaps, overlays, separate audio tracks, volume/mute, and mixed-track semantics are ignored. |
+| Export progress and cancellation | IMPLEMENTED_UNVERIFIED | Progress parsing and kill flag exist; no cancellation or process-cleanup test. FFmpeg stderr is drained concurrently and only a bounded 16 KiB tail is retained; a unit test checks the bound. |
+| Output resolution/fps/CRF | VERIFIED | Multimedia integration asserts 320x240, 30/1 fps, H.264, AAC, about 1 second duration, and successful decode via FFprobe/FFmpeg. |
+| Hardware export in RustCut | MISSING | The host can run `h264_nvenc` in a verified synthetic smoke test, but RustCut hardcodes `libx264` and provides no hardware selection/fallback UI. |
+| Crop, resize, rotation, opacity, fades, transitions, text, subtitles | MISSING | Not implemented as consistent preview/export effects. Root `LIMITATIONS.md` documents this. |
+| Project versioning | IMPLEMENTED_UNVERIFIED | Version 1 is serialized and unsupported versions are rejected; no migration. |
+| Atomic project save | VERIFIED | `Project::save` writes and syncs a unique same-directory temporary file before rename; tests cover successful replacement, failed destination cleanup, and refusing a source-media hard-link alias. |
+| Autosave, recovery, recent projects, missing-media relink | MISSING | No implementation found. |
+| Local-only FFmpeg media inputs | VERIFIED | `media::validate_local_media` rejects URLs and non-files; FFprobe/FFmpeg inputs use `-protocol_whitelist file`. Unit and integration tests reject remote paths while valid synthetic local media still imports/exports. |
+| Source-media preservation | VERIFIED | Export rejects source clip aliases and the integration test checks source bytes; project save also rejects aliases in the media library and timeline. Unix identity checks cover symlinks and hard links. |
+| Security/dependency scanner | BLOCKED | `cargo-audit` and `cargo-deny` are unavailable; no scanner was run. |
+| Release quality gates | VERIFIED | After the latest project-save alias change, format, all-target check, clippy with `-D warnings`, workspace tests (15 unit, 2 multimedia integration), release build, and `scripts/build_release.sh` passed. |

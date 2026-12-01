@@ -4,16 +4,19 @@ RustCut is a local-first desktop video editor written in Rust. It uses egui for 
 
 ## Features
 
-- Import MP4, MKV, MOV, WebM, common audio, PNG and JPEG
+- Background media inspection for MP4, MKV, MOV, WebM, common audio, PNG and JPEG (codec support depends on installed FFmpeg/FFprobe)
 - FFprobe metadata, duration, resolution, frame rate, audio detection and thumbnail generation
+- Bounded media-import queue with visible per-file failures
 - Separate video and audio tracks
 - Timeline playhead, seek, frame stepping, zoom, snapping and clip selection
-- Clip splitting, deletion, trimming, repositioning, undo and redo
-- Raw-RGB background frame preview with bounded request/reply behavior
+- Clip splitting and deletion with basic snapshot undo/redo
+- Raw-RGB preview decoding with latest-request coalescing and stale-frame rejection
 - MP4 H.264/AAC export with resolution, frame rate and CRF controls
-- Export cancellation and progress reporting
-- Versioned JSON project save/load
+- Export cancellation, progress reporting, bounded FFmpeg diagnostics, and source-path overwrite protection
+- Versioned JSON project save/load with atomic saves
 - Dark native desktop layout with media, preview, properties and timeline panes
+
+Media inputs must be local files; network URLs are rejected. Clip move/trim gestures, audio playback, and full timeline-aware multitrack export are not implemented. The current preview still starts FFmpeg per requested frame.
 
 ## Requirements
 

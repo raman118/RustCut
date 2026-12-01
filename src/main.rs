@@ -1,7 +1,7 @@
 use eframe::egui;
 use rustcut::export::{export_project, ExportOptions};
-use rustcut::media;
-use rustcut::model::{History, Project, Tick, TrackKind, TICK};
+use rustcut::media::MediaImporter;
+use rustcut::model::{History, MediaInfo, Project, Tick, TrackKind, TICK};
 use rustcut::preview::{PreviewDecoder, PreviewFrame};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +11,7 @@ use std::time::Instant;
 struct RustCut {
     project: Project,
     history: History,
+    importer: MediaImporter,
     decoder: PreviewDecoder,
     texture: Option<egui::TextureHandle>,
     frame: Option<PreviewFrame>,
@@ -35,6 +36,7 @@ impl Default for RustCut {
         Self {
             project: Project::default(),
             history: History::default(),
+            importer: MediaImporter::new(),
             decoder: PreviewDecoder::new(),
             texture: None,
             frame: None,
@@ -77,36 +79,55 @@ impl RustCut {
     }
 
     fn import_paths(&mut self, paths: Vec<PathBuf>) {
-        for path in paths {
-            match media::inspect(&path) {
-                Ok(info) => {
-                    self.project.width = if info.width > 0 {
-                        info.width
-                    } else {
-                        self.project.width
-                    };
-                    self.project.height = if info.height > 0 {
-                        info.height
-                    } else {
-                        self.project.height
-                    };
-                    if let Some(fps) = info.frame_rate {
-                        self.project.frame_rate = fps;
-                    }
-                    self.push_history();
-                    if !self
-                        .project
-                        .media
-                        .iter()
-                        .any(|media| media.path == info.path)
-                    {
-                        self.project.media.push(info.clone());
-                    }
-                    self.project.add_media_clip(&info);
-                    self.status = format!("Imported {}", info.name);
+        let (queued, skipped) = self.importer.enqueue(paths);
+        self.status = if skipped > 0 {
+            format!(
+                "Queued {queued} media file(s); skipped {skipped} because the import queue is full"
+            )
+        } else if queued > 0 {
+            format!("Importing {queued} media file(s)...")
+        } else {
+            "No media files queued".into()
+        };
+    }
+
+    fn apply_import(&mut self, info: MediaInfo) {
+        self.project.width = if info.width > 0 {
+            info.width
+        } else {
+            self.project.width
+        };
+        self.project.height = if info.height > 0 {
+            info.height
+        } else {
+            self.project.height
+        };
+        if let Some(fps) = info.frame_rate {
+            self.project.frame_rate = fps;
+        }
+        self.push_history();
+        if !self
+            .project
+            .media
+            .iter()
+            .any(|media| media.path == info.path)
+        {
+            self.project.media.push(info.clone());
+        }
+        self.project.add_media_clip(&info);
+        self.status = format!("Imported {}", info.name);
+    }
+
+    fn poll_import(&mut self) {
+        match self.importer.poll() {
+            Ok(Some(result)) => match result.result {
+                Ok(info) => self.apply_import(info),
+                Err(error) => {
+                    self.status = format!("Import failed for {}: {error:#}", result.path.display())
                 }
-                Err(error) => self.status = format!("Import failed: {error:#}"),
-            }
+            },
+            Ok(None) => {}
+            Err(error) => self.status = format!("Media importer failed: {error:#}"),
         }
     }
 
@@ -233,6 +254,7 @@ impl eframe::App for RustCut {
         if !dropped.is_empty() {
             self.import_paths(dropped);
         }
+        self.poll_import();
 
         if ctx.input(|input| input.key_pressed(egui::Key::Space)) {
             self.playing = !self.playing;
